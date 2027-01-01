@@ -17,7 +17,7 @@ def check(name, ok, text=""):
     print(("ok    " if ok else "FAIL  ") + name + (": " + text if text else ""), flush=True)
     if not ok: failed.append(name); shot("fail-" + re.sub(r"\W+", "-", name))
 def log(): return adb("logcat", "-d", "-s", "Steady")
-atexit.register(lambda: ((OUT / "log.txt").write_text(adb("logcat", "-d")[-600000:]), (OUT / "crash.txt").write_text(adb("logcat", "-d", "-b", "crash"))))
+atexit.register(lambda: ((OUT / "log.txt").write_text(adb("logcat", "-d")[-600000:]), (OUT / "crash.txt").write_text(adb("logcat", "-d", "-b", "crash")), (OUT / "stuck.txt").write_text(shell("dumpsys dropbox --print data_app_anr")[-900000:])))
 
 def nodes():
     shell("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml")
