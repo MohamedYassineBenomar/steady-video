@@ -4,7 +4,7 @@ import atexit, json, re, subprocess, sys, time, xml.etree.ElementTree as ET
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import cv2, numpy as np
-from measure import frames, motion, shake
+from measure import frames, motion, seam, shake
 
 OUT = Path("e2e-out"); OUT.mkdir(exist_ok=True); APP = "app.steadyvideo"; ALBUM = "/sdcard/Movies/Steady Video"; failed = []
 
@@ -175,11 +175,7 @@ if real:
     if said: m = made("street-filled"); look("street", street, m); x, y = shake(motion(street)), shake(motion(m)); check("real: calm", y < .2 * x, f"shake {x:.2f} -> {y:.2f}, size {scale(street, m):.3f}, detail at the edges {rim(street):.2f} -> {rim(m):.2f}"); find("^Both$", 20); shot("16-street")
 else: print("no real film here", flush=True)
 
-def seam(path):
-    """How far the first picture's brightness is off the second's, in strips along its edges. They show the same: a line where the filling begins stands out."""
-    a, b = [cv2.cvtColor(f, cv2.COLOR_BGR2GRAY).astype(float) for f in list(frames(path))[:2]]; h, w = a.shape; d = a - b
-    return max(float(np.abs(x).max()) for x in (d[h // 4:h // 2].mean(0), d[h // 2:h * 3 // 4].mean(0), d[:, w // 4:w // 2].mean(1), d[:, w // 2:w * 3 // 4].mean(1)))
 pale = OUT / "pale.mp4"; run("ffmpeg", "-v", "error", "-y", "-i", str(wide), "-vf", "eq=contrast=0.25", "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", "-c:a", "copy", str(pale)); put(pale); share(pale.name); find("^Advanced options$", 60); options("^Reset$", "^Don't cut$"); shell("input swipe 540 1700 540 700 300"); time.sleep(1); tap("^Done$"); n = len(re.findall(r"done in (\d+) ms", log())); tap("^Make it steady$")
-said = wait_done(n + 1); check("a pale film with nothing cut", bool(said), str(said)); m = made("pale-filled"); check("no line in the first picture", seam(m) < 8, f"{seam(m):.1f} levels (filmed: {seam(pale):.1f})")
+said = wait_done(n + 1); check("a pale film with nothing cut", bool(said), str(said)); m = made("pale-filled"); d = seam(pale, m); check("no line in the first picture", len(d) > 1 and min(d) > -5, str([round(x, 1) for x in d]))
 check("no crash", APP not in adb("logcat", "-d", "-b", "crash")); check("never stuck", f"ANR in {APP}" not in adb("logcat", "-d"))
 print("FAILED: " + ", ".join(failed) if failed else "ALL GOOD"); sys.exit(bool(failed))
