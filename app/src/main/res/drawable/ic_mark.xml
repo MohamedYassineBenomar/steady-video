@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A shaking line that becomes calm, inside the corners of a viewfinder. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#F4F1EA" android:strokeWidth="3.6" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M30,42 V34 H40 M68,34 H78 V42 M78,66 V74 H68 M40,74 H30 V66" />
+    <path android:strokeColor="#FFB454" android:strokeWidth="4.6" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M33,54 L36.5,45 L41.5,63 L46,47.5 L50,58.5 L53.5,54 H75" />
+</vector>

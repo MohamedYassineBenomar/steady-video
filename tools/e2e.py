@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Uses the app on an emulator like a person, and measures the films it makes."""
+import atexit, hashlib, json, re, subprocess, sys, time, xml.etree.ElementTree as ET
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent))
+from measure import motion, shake
+
+OUT = Path("e2e-out"); OUT.mkdir(exist_ok=True); APP = "app.steadyvideo"; ALBUM = "/sdcard/Movies/Steady Video"; failed = []
+
+def run(*a): return subprocess.run(a, check=True, capture_output=True, text=True).stdout
+def adb(*a, binary=False):
+    r = subprocess.run(["adb", *a], capture_output=True, timeout=180); return r.stdout if binary else r.stdout.decode(errors="replace")
+def shell(c): return adb("shell", c)
+def shot(name): (OUT / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+def check(name, ok, text=""):
+    print(("ok    " if ok else "FAIL  ") + name + (": " + text if text else ""), flush=True)
+    if not ok: failed.append(name); shot("fail-" + re.sub(r"\W+", "-", name))
+def log(): return adb("logcat", "-d", "-s", "Steady")
+atexit.register(lambda: ((OUT / "log.txt").write_text(adb("logcat", "-d")[-600000:]), (OUT / "crash.txt").write_text(adb("logcat", "-d", "-b", "crash"))))
+
+def nodes():
+    shell("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml")
+    try: root = ET.fromstring(adb("exec-out", "cat", "/sdcard/ui.xml"))
+    except ET.ParseError: return []
+    return [(n.get("text") or n.get("content-desc") or "", list(map(int, re.findall(r"\d+", n.get("bounds"))))) for n in root.iter("node")]
+def find(pattern, wait=40):
+    end = time.time() + wait
+    while time.time() < end:
+        for text, box in nodes():
+            if text and re.search(pattern, text): return text, box
+        time.sleep(1)
+def tap(pattern, wait=40):
+    hit = find(pattern, wait)
+    if hit: x1, y1, x2, y2 = hit[1]; shell(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
+    else: check("tap " + pattern, False, str([t for t, _ in nodes() if t][:25]))
+    return hit
+
+def about(path):
+    d = json.loads(run("ffprobe", "-v", "error", "-show_streams", "-show_format", "-count_packets", "-of", "json", str(path)))
+    v = next(s for s in d["streams"] if s["codec_type"] == "video"); a = [s for s in d["streams"] if s["codec_type"] == "audio"]
+    turn = next((int(x["rotation"]) for x in v.get("side_data_list", []) if "rotation" in x), 0)
+    return dict(size=(v["width"], v["height"]), codec=v["codec_name"], frames=int(v["nb_read_packets"]), turn=turn % 360, seconds=float(d["format"]["duration"]), rate=int(d["format"]["bit_rate"]),
+                sound=hashlib.md5(subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a", "-c", "copy", "-f", "data", "-"], capture_output=True).stdout).hexdigest() if a else None)
+
+def films(): return [x for x in shell(f"ls '{ALBUM}' 2>/dev/null").splitlines() if x.strip()]
+def ids(): return dict(reversed(x) for x in re.findall(r"_id=(\d+), _display_name=([^\n\r,]+)", shell("content query --uri content://media/external/video/media --projection _id:_display_name")))
+def put(path):
+    adb("push", str(path), f"/sdcard/Movies/{path.name}"); shell("content call --uri content://media --method scan_volume --arg external_primary")
+    for _ in range(30):
+        if path.name in ids(): return
+        time.sleep(1)
+    sys.exit(f"{path.name} did not get into the gallery")
+def share(name):
+    shell(f"am start -W -a android.intent.action.SEND -t video/mp4 --eu android.intent.extra.STREAM content://media/external/video/media/{ids()[name]} --grant-read-uri-permission -n {APP}/.MainActivity")
+def wait_done(times, wait=420):
+    end = time.time() + wait
+    while time.time() < end:
+        l = log()
+        if len(re.findall(r"done in (\d+) ms", l)) >= times: return re.findall(r"done in .*", l)[-1]
+        if "failed" in l: return None
+        time.sleep(1)
+
+def judge(name, source, limit=.3):
+    """The film the app made, against the one it was made from."""
+    found = f"{source.stem}-steady.mp4"; made = OUT / f"{name}.mp4"; adb("pull", f"{ALBUM}/{found}", str(made))
+    if not made.exists(): return check(name, False, f"{found} is not there: {films()}")
+    a, b = about(source), about(made); x, y = shake(motion(source)), shake(motion(made))
+    check(name + ": same film", b["size"] == a["size"] and abs(b["frames"] - a["frames"]) <= 1 and a["turn"] == b["turn"] and abs(a["seconds"] - b["seconds"]) < .15, f"{a} -> {b}")
+    check(name + ": same sound", a["sound"] == b["sound"], str(b["sound"]))
+    check(name + ": calm", y < limit * x, f"shake {x:.2f} -> {y:.2f} ({100 * (1 - y / x):.0f} % less)")
+
+# ---------------------------------------------------------------- the test films
+raw = OUT / "shaky.mp4"; wide, tall, broken = OUT / "holiday.mp4", OUT / "upright.mp4", OUT / "broken.mp4"
+tone = ["-f", "lavfi", "-i", "sine=frequency=440:duration=6"]
+run("ffmpeg", "-v", "error", "-y", "-i", str(raw), *tone, "-c:v", "copy", "-c:a", "aac", "-shortest", str(wide))
+run("ffmpeg", "-v", "error", "-y", "-i", str(raw), *tone, "-c:v", "libx265", "-x265-params", "log-level=error", "-crf", "20", "-tag:v", "hvc1", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(OUT / "t.mp4"))
+run("ffmpeg", "-v", "error", "-y", "-display_rotation", "90", "-i", str(OUT / "t.mp4"), "-c", "copy", str(tall)); (OUT / "t.mp4").unlink()
+run("ffmpeg", "-v", "error", "-y", "-i", str(raw), "-t", "0.1", "-c:v", "libx264", str(broken))
+
+for _ in range(6):
+    r = subprocess.run(["adb", "install", "-r", sys.argv[1]], capture_output=True, text=True)
+    if "Success" in r.stdout: break
+    time.sleep(15)
+else: sys.exit("the app could not be installed: " + r.stdout + r.stderr)
+shell("settings put system screen_off_timeout 1800000; logcat -G 8M; logcat -c; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+put(wide)
+
+# ---------------------------------------------------------------- the way most people go
+shell(f"am start -W -n {APP}/.MainActivity"); check("start", bool(find("^Choose a video$", 90))); shot("1-start")
+tap("^Choose a video$"); time.sleep(4); shot("2-picker")
+if tap(r"(?i)^(video|media|photo).*(taken|20\d\d)|holiday", 40):
+    for _ in range(3):
+        if find("^Make it steady$", 8): break
+        if find(r"^(Add|Done|Select).*", 3): tap(r"^(Add|Done|Select).*", 3)
+    check("picked", bool(find("^Make it steady$", 20))); time.sleep(3); shot("3-ready")
+else: share(wide.name)
+tap("^Strong$"); check("strength", bool(find("11% off", 10))); tap("^Normal$")
+tap("^Make it steady$"); time.sleep(3); shot("4-question"); 
+if find("^Allow$", 8): tap("^Allow$")
+time.sleep(4); shot("5-working")
+said = wait_done(1); check("done", bool(said), str(said))
+check("says what it did", bool(find(r"\d+% less shaking", 30))); time.sleep(2); shot("6-after"); tap("^Before$"); time.sleep(3); shot("7-before"); tap("^After$"); time.sleep(2)
+judge("wide", wide)
+
+# ---------------------------------------------------------------- shared from the gallery, upright, H.265, and the user leaves
+put(tall); share(tall.name); tap("^Make it steady$", 60); time.sleep(3); shell("input keyevent KEYCODE_HOME")
+said = wait_done(2); check("goes on in the background", bool(said), str(said)); time.sleep(2)
+check("says that it is ready", "Your steady video is ready" in shell("dumpsys notification --noredact"))
+shell(f"am start -W -n {APP}/.MainActivity"); check("still there", bool(find(r"\d+% less shaking", 30))); time.sleep(2); shot("8-upright"); judge("tall", tall)
+
+# ---------------------------------------------------------------- another strength uses what is known already
+tap("^Other strength$"); tap("^Strong$"); before = len(films()); tap("^Make it steady$"); said = wait_done(3); check("another strength", bool(said) and len(films()) == before + 1, f"{said} {films()}")
+
+# ---------------------------------------------------------------- cancel, and a film that is too short
+share(wide.name); tap("^Make it steady$", 60); time.sleep(1.5); before = len(films()); tap("^Cancel$", 20)
+check("cancel", bool(find("^Make it steady$", 40)) and len(films()) <= before and "pending" not in " ".join(shell(f"ls -a '{ALBUM}'").split()), shell(f"ls -a '{ALBUM}'").replace("\n", " "))
+put(broken); share(broken.name); tap("^Make it steady$", 60); check("too short", bool(find("too short", 60))); shot("9-short")
+check("no crash", APP not in adb("logcat", "-d", "-b", "crash"))
+print("FAILED: " + ", ".join(failed) if failed else "ALL GOOD"); sys.exit(bool(failed))
