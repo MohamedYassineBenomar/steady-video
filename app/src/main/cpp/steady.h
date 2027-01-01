@@ -62,6 +62,7 @@ private:
     std::vector<Match> matches_;
     std::vector<Pair> pairs_;                                // pair i is picture i to i+1
     std::vector<Vec> turn_;                                  // how the camera turned in between
+    std::vector<Vec> curve_;                                 // four per picture: how it goes on within a picture
     std::vector<Vec> shift_;                                 // the planned correction of every picture
     std::vector<float> trust_;                               // 1: the whole correction, less where it would not fit
     double crop_ = 0;

@@ -199,19 +199,36 @@ double median(std::vector<double> v) {
     return v[v.size() / 2];
 }
 
-// Where the camera points shortly before and after the middle of a picture: a curve through its neighbours.
+// Where the camera points shortly before and after the middle of a picture: a piece of the smooth curve (a cubic
+// spline) through all pictures.
 struct Bend {
-    Vec b, c;
-    Vec at(double t) const { return b * t + c * (t * t); }
+    Vec b, c, later, sooner;
+    Vec at(double t) const { return b * t + c * (t * t) + (t > 0 ? later : sooner) * (t * t * t); }
 };
 
-Bend bendOf(const std::vector<Vec>& turn, const std::vector<double>& time, int i) {
-    const int last = (int)turn.size() - 1;
-    if (last < 0) return {};
-    const int p = std::max(0, std::min(i - 1, last)), q = std::max(0, std::min(i, last));
-    const double dp = std::max(1e-3, time[p + 1] - time[p]), dq = std::max(1e-3, time[q + 1] - time[q]);
-    const Vec up = turn[p] * (1 / dp), uq = turn[q] * (1 / dq);
-    return {(up * dq + uq * dp) * (1 / (dp + dq)), (uq - up) * (1 / (dp + dq))};
+// The curves of the pictures from..to.
+std::vector<Bend> bendsOf(const std::vector<Vec>& turn, const std::vector<double>& time, int from, int to) {
+    std::vector<Bend> out(to - from + 1);
+    const int a = std::max(0, from - 10), b = std::min((int)turn.size(), to + 10), n = b - a + 1;  // pictures a..b
+    if (n < 3) return out;
+    std::vector<double> h(n - 1), k(n, 0);
+    std::vector<Vec> speed(n - 1), m(n);                     // m: the second derivative at every picture, 0 at both ends
+    for (int i = 0; i + 1 < n; i++) { h[i] = std::max(1e-3, time[a + i + 1] - time[a + i]); speed[i] = turn[a + i] * (1 / h[i]); }
+    for (int i = 1; i + 1 < n; i++) {
+        const double d = 2 * (h[i - 1] + h[i]) - h[i - 1] * k[i - 1];
+        k[i] = h[i] / d;
+        m[i] = ((speed[i] - speed[i - 1]) * 6 - m[i - 1] * h[i - 1]) * (1 / d);
+    }
+    for (int i = n - 2; i > 0; i--) m[i] = m[i] - m[i + 1] * k[i];
+    for (int i = from; i <= to; i++) {
+        const int j = i - a, q = std::min(j, n - 2), p = std::max(0, j - 1);
+        Bend& x = out[i - from];
+        x.b = j < n - 1 ? speed[q] - (m[q] * 2 + m[q + 1]) * (h[q] / 6) : speed[p] + (m[p] + m[p + 1] * 2) * (h[p] / 6);
+        x.c = m[j] * 0.5;
+        if (j < n - 1) x.later = (m[j + 1] - m[j]) * (1 / (6 * h[j]));
+        if (j > 0) x.sooner = (m[j] - m[j - 1]) * (1 / (6 * h[j - 1]));
+    }
+    return out;
 }
 
 }  // namespace
@@ -369,11 +386,10 @@ void Study::fill() {
 // The turns again, now knowing that the rows of a picture are not filmed at the same time.
 double Study::refine(double lens, double readout, int from, int to, int rounds, int skip, std::vector<Vec>& turn) {
     std::vector<Spot> a, b;
-    std::vector<Bend> bends(to - from + 2);
     double cost = 0;
     for (int round = 0; round < rounds; round++) {
         cost = 0;
-        for (int i = from; i <= to + 1; i++) bends[i - from] = bendOf(turn, time_, i);
+        const std::vector<Bend> bends = bendsOf(turn, time_, from, to + 1);
         int counted = 0;
         for (int i = from; i <= to; i++) {
             const Pair& pair = pairs_[i];
@@ -452,6 +468,8 @@ void Study::finish() {
     calibrate();
     refine(lens_, readout_, 0, (int)turn_.size() - 1, 6, 1, turn_);
     fill();
+    curve_.clear();
+    for (const Bend& b : bendsOf(turn_, time_, 0, frames() - 1)) curve_.insert(curve_.end(), {b.b, b.c, b.later, b.sooner});
 }
 
 // ================================================================ Study: the calm path
@@ -463,7 +481,8 @@ struct Study::Eye {
 };
 
 Study::Eye Study::eye(int i, double trust) const {
-    return {Matrix(turnOf(shift_[i] * trust)), bendOf(turn_, time_, i), trust};
+    const Vec* c = &curve_[4 * (size_t)i];
+    return {Matrix(turnOf(shift_[i] * trust)), {c[0], c[1], c[2], c[3]}, trust};
 }
 
 // Where the spot (x, y) of the new picture is in the filmed one.
