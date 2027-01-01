@@ -141,7 +141,7 @@ private class Twin(context: Context, films: List<Uri>, guess: Float) : AutoClose
         Log.d("Steady", "compare: at $at, ahead ${ahead.toInt()}, speed $speed")
         when {
             abs(ahead) > 400 && SystemClock.elapsedRealtime() - since > 3000 -> seek(at)
-            abs(ahead) > 15 -> go(0, speed * (1 - ahead / 700).coerceIn(.75, 1.25).toFloat())
+            abs(ahead) > 15 -> go(0, speed * (1 - ahead / 500).coerceIn(.6, 1.3).toFloat())
             else -> go(0, speed)
         }
     }
