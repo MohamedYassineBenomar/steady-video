@@ -510,6 +510,12 @@ void Study::finish() {
     fill();
     curve_.clear();
     for (const Bend& b : bendsOf(turn_, time_, 0, frames() - 1)) curve_.insert(curve_.end(), {b.b, b.c, b.later, b.sooner});
+    way_.assign(1, Turn{});
+    for (const Vec& t : turn_) {
+        Turn q = way_.back() * turnOf(t);
+        const double k = 1 / std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
+        way_.push_back({q.w * k, q.x * k, q.y * k, q.z * k});
+    }
 }
 
 // ================================================================ Study: the calm path
@@ -522,8 +528,10 @@ struct Study::Eye {
 
 Study::Eye Study::eye(int i, double trust) const {
     const Vec* c = &curve_[4 * (size_t)i];
-    return {Matrix(turnOf(shift_[i] * trust)), {c[0], c[1], c[2], c[3]}, trust};
+    return {Matrix(turnOf(shift_[i] * trust)), {c[0], c[1], c[2], c[3]}, wish_.wobble ? trust : 0};
 }
+
+Turn Study::camera(int i) const { return way_[i] * turnOf(shift_[i] * trust_[i]); }
 
 // Where the spot (x, y) of the new picture is in the filmed one.
 void Study::source(const Eye& eye, double x, double y, double crop, double& sx, double& sy) const {
@@ -552,8 +560,9 @@ void Study::reach(const Eye& eye, double crop, double& x, double& y) const {
 
 bool Study::fits(int i, double crop, double trust) const {
     double x, y;
-    reach(eye(i, trust), crop, x, y);
-    return x <= halfW_ && y <= halfH_;
+    reach(eye(i, trust), view(crop), x, y);
+    const double room = wish_.fill ? 1 + crop : 1;           // what is further out than this would have to be made up
+    return x <= halfW_ * room && y <= halfH_ * room;
 }
 
 std::vector<Vec> Study::calm() const {
@@ -567,7 +576,7 @@ std::vector<Vec> Study::calm() const {
 // like a camera on rails, while the picture stays inside its margins. Solved by ADMM: one step makes the
 // path calm, the next pulls it back inside, until both agree.
 void Study::smooth(std::vector<Vec> path, const std::vector<double>& mx, const std::vector<double>& my,
-                   double crop, std::vector<Vec>& c) const {
+                   std::vector<Vec>& c) const {
     const int n = (int)path.size();
     // Tilting moves the picture less than turning does, so it counts for less. The room goes to what the eye sees most.
     const double tilt = 0.5;
@@ -576,14 +585,15 @@ void Study::smooth(std::vector<Vec> path, const std::vector<double>& mx, const s
     for (int i = 0; i + 1 < n; i++) h[i] = std::min(4.0, std::max(0.25, (time_[i + 1] - time_[i]) / gap_));
     // The matrix of the calm: three diagonals of a symmetric one.
     std::vector<double> q0(n, 0), q1(n, 0), q2(n, 0);
-    for (int i = 0; i + 1 < n; i++) { const double w = 1 / h[i]; q0[i] += w; q0[i + 1] += w; q1[i] -= w; }
-    const double rounding = 0.45 / gap_, bend = rounding * rounding;
+    for (int i = 0; i + 1 < n && !wish_.follow; i++) { const double w = 1 / h[i]; q0[i] += w; q0[i + 1] += w; q1[i] -= w; }
+    const double rounding = 0.45 / gap_, bend = wish_.follow ? 1 : rounding * rounding;
     for (int i = 1; i + 1 < n; i++) {
         const double p = 1 / h[i - 1], q = 1 / h[i], w = bend * 2 / (h[i - 1] + h[i]);
         q0[i - 1] += w * p * p; q0[i] += w * (p + q) * (p + q); q0[i + 1] += w * q * q;
         q1[i - 1] -= w * p * (p + q); q1[i] -= w * q * (p + q); q2[i - 1] += w * p * q;
     }
-    const double home = (gap_ / 10) * (gap_ / 10);           // a very soft pull back to the middle
+    // The pull back to the filmed path. Very soft, or so that everything slower than 0.6 times a second stays.
+    const double home = wish_.follow ? std::pow(2 * 3.14159265 * 0.6 * gap_, 4) : (gap_ / 10) * (gap_ / 10);
     std::vector<Vec> pull(n);
     for (int i = 0; i < n; i++) {
         Vec v = path[i] * q0[i];
@@ -594,7 +604,7 @@ void Study::smooth(std::vector<Vec> path, const std::vector<double>& mx, const s
         pull[i] = v;
     }
     std::vector<double> d(n), l1(n, 0), l2(n, 0);
-    double rho = 0.02;
+    double rho = wish_.follow ? 10 * home : 0.02;
     auto factor = [&] {
         for (int i = 0; i < n; i++) {
             l2[i] = i > 1 ? q2[i - 2] / d[i - 2] : 0;
@@ -604,7 +614,7 @@ void Study::smooth(std::vector<Vec> path, const std::vector<double>& mx, const s
     };
     factor();
     // How far the corners of the picture go for a correction: u for left and right, v for up and down.
-    const double X = halfW_ * (1 - crop) / lens_, Y = halfH_ * (1 - crop) / lens_;
+    const double out = 1 - view(wish_.crop), X = halfW_ * out / lens_, Y = halfH_ * out / lens_;
     const Vec u = Vec{X * Y, 1 + X * X, Y / tilt} * lens_, v = Vec{1 + Y * Y, X * Y, X / tilt} * lens_;
     const double uu = dot(u, u), vv = dot(v, v);
     auto keep = [&](Vec p, int i) {                          // the nearest correction that stays inside
@@ -655,8 +665,10 @@ void Study::smooth(std::vector<Vec> path, const std::vector<double>& mx, const s
     for (Vec& v : c) v.z /= tilt;
 }
 
-Result Study::plan(double crop) {
+Result Study::plan(const Wish& wish) {
+    wish_ = wish;
     const int n = frames();
+    const double crop = wish.crop;
     shift_.assign(n, {});
     trust_.assign(n, 1);
     crop_ = crop;
@@ -664,20 +676,20 @@ Result Study::plan(double crop) {
     if (n >= 5) {
         const double roomX = crop * halfW_, roomY = crop * halfH_;
         std::vector<double> mx(n, 0.97 * roomX), my(n, 0.97 * roomY);
-        const double X = halfW_ * (1 - crop) / lens_, Y = halfH_ * (1 - crop) / lens_;
+        const double outW = halfW_ * (1 - view(crop)), outH = halfH_ * (1 - view(crop)), X = outW / lens_, Y = outH / lens_;
         const Vec u = Vec{X * Y, 1 + X * X, Y} * lens_, v = Vec{1 + Y * Y, X * Y, X} * lens_;
         std::vector<Vec> path(n);
-        for (int round = 0; round < 4; round++) {
+        for (int round = 0; round < 4 && wish.shake; round++) {
             const std::vector<Vec> left = calm();
             Vec sum;
             for (int i = 0; i < n; i++) { path[i] = sum - shift_[i]; if (i + 1 < n) sum = sum + left[i]; }
-            smooth(path, mx, my, crop, shift_);
+            smooth(path, mx, my, shift_);
             for (int i = 0; i < n; i++) {                    // the sums above are straight lines, the truth is not quite
                 double x, y;
-                reach(eye(i, 1), crop, x, y);
+                reach(eye(i, 1), view(crop), x, y);
                 const Vec a{std::abs(shift_[i].x), std::abs(shift_[i].y), std::abs(shift_[i].z)};
-                mx[i] = std::max(0.05 * roomX, 0.97 * roomX - std::max(0.0, x - halfW_ + roomX - dot(u, a)));
-                my[i] = std::max(0.05 * roomY, 0.97 * roomY - std::max(0.0, y - halfH_ + roomY - dot(v, a)));
+                mx[i] = std::max(0.05 * roomX, 0.97 * roomX - std::max(0.0, x - outW - dot(u, a)));
+                my[i] = std::max(0.05 * roomY, 0.97 * roomY - std::max(0.0, y - outH - dot(v, a)));
             }
         }
         auto all = [&](double k) { for (int i = 0; i < n; i++) if (!fits(i, k, 1)) return false; return true; };
@@ -719,13 +731,36 @@ Result Study::plan(double crop) {
     return result;
 }
 
-void Study::mesh(int i, int columns, int rows, float* out) const {
+int Study::opening() const {
+    int i = 1;
+    for (; i < frames() && time_[i] - time_[0] < 1.5; i++) {
+        const Vec d = vecOf(back(camera(0)) * way_[i]);
+        if (dot(d, d) > 0.16) break;
+    }
+    return std::min(i, frames());
+}
+
+void Study::past(int i, int columns, int rows, float* out) const {
     i = std::max(0, std::min(frames() - 1, i));
-    const Eye e = eye(i, trust_[i]);
+    const Matrix m(i ? back(camera(i - 1)) * camera(i) : Turn{});
+    const double k = (1 - view(crop_)) / lens_;
+    for (int r = 0; r <= rows; r++)
+        for (int c = 0; c <= columns; c++) {
+            const Vec p = m * Vec{(2.0 * c / columns - 1) * halfW_ * k, (2.0 * r / rows - 1) * halfH_ * k, 1};
+            *out++ = (float)(p.x / p.z / k / (2 * halfW_) + 0.5);
+            *out++ = (float)(p.y / p.z / k / (2 * halfH_) + 0.5);
+        }
+}
+
+void Study::mesh(int i, int seen, int columns, int rows, float* out) const {
+    i = std::max(0, std::min(frames() - 1, i));
+    seen = std::max(0, std::min(frames() - 1, seen));
+    Eye e = eye(i, trust_[i]);
+    if (seen != i) e.fix = Matrix(back(way_[i]) * camera(seen));
     for (int r = 0; r <= rows; r++)
         for (int c = 0; c <= columns; c++) {
             double x, y;
-            source(e, (2.0 * c / columns - 1) * halfW_, (2.0 * r / rows - 1) * halfH_, crop_, x, y);
+            source(e, (2.0 * c / columns - 1) * halfW_, (2.0 * r / rows - 1) * halfH_, view(crop_), x, y);
             *out++ = (float)(x / (2 * halfW_) + 0.5);
             *out++ = (float)(y / (2 * halfH_) + 0.5);
         }

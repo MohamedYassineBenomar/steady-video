@@ -16,7 +16,7 @@ def check(name, ok, text):
 def build():
     subprocess.run(["g++", "-std=c++17", "-O3", "-ffast-math", "-Wall", "-Wextra", "-o", OUT / "bench", HERE / "bench.cpp", HERE / "../app/src/main/cpp/steady.cpp"], check=True)
 
-def steady(film, crop, fps=FPS):
+def steady(film, crop, *wishes, fps=FPS):
     """Runs the core and gives back what it printed and the map of every picture."""
     raw = OUT / "film.grey"; n = 0
     with open(raw, "wb") as f:
@@ -24,7 +24,7 @@ def steady(film, crop, fps=FPS):
             H, W = p.shape[:2]; k = 640 / max(W, H); w, h = (int(W * k) // 4 * 4, int(round(H * k / 2)) * 2)
             f.write(cv2.resize(cv2.cvtColor(p, cv2.COLOR_BGR2GRAY), (w, h), interpolation=cv2.INTER_AREA).tobytes()); n += 1
     (OUT / "times.txt").write_text("\n".join(str(i / fps) for i in range(n)))
-    said = subprocess.run([OUT / "bench", raw, str(w), str(h), str(W), str(H), str(crop), OUT / "times.txt", OUT / "out.mesh", OUT / f"{Path(film).stem}-{int(crop * 100):02d}.csv"], check=True, capture_output=True, text=True).stdout
+    said = subprocess.run([OUT / "bench", raw, str(w), str(h), str(W), str(H), str(crop), OUT / "times.txt", OUT / "out.mesh", OUT / f"{Path(film).stem}-{int(crop * 100):02d}{'-'.join(('', *wishes))}.csv", *wishes], check=True, capture_output=True, text=True).stdout
     raw.unlink()
     return json.loads(said), np.fromfile(OUT / "out.mesh", np.float32).reshape(n, 33, 33, 2)
 
@@ -80,7 +80,9 @@ def noise(n, low, high, rate):
 
 def rodrigues(v): return cv2.Rodrigues(np.asarray(v, float))[0]
 
-def film(name, world, seconds=8, W=1280, H=720, lens=.8, readout=.02, tremor=.006, walk=.012, roll=.008, pan=.0, mover=False, grain=3):
+def film(name, world, seconds=8, seed=None, W=1280, H=720, lens=.8, readout=.02, tremor=.006, walk=.012, roll=.008, pan=.0, mover=False, grain=3):
+    global rng
+    if seed is not None: rng = np.random.default_rng(seed)
     fine = 1000; n = int(seconds * FPS); m = int((seconds + 2) * fine); t = np.arange(m) / fine - 1
     rx = noise(m, 4, 11, fine) * tremor + noise(m, .5, 3, fine) * walk; ry = noise(m, 4, 11, fine) * tremor + noise(m, .5, 3, fine) * walk + pan * np.sin(t * .8); rz = noise(m, .5, 7, fine) * roll
     at = lambda s: rodrigues([0, np.interp(s, t, ry), 0]) @ rodrigues([np.interp(s, t, rx), 0, 0]) @ rodrigues([0, 0, np.interp(s, t, rz)])
@@ -116,6 +118,26 @@ def made_up():
         check(name, wrong < max(.25, .03 * size) and over < .5 and b < max(.25, limit * a) and (name == "tripod" or abs(said["readout"] - k.get("readout", .02)) < .005), text)
         if name == "tripod": check("tripod stays as it is", said["crop"] < .02, f"crop {said['crop']:.3f}")
 
+def advanced():
+    """The advanced options, each against what it promises."""
+    world = scene(); k = dict(seconds=5, grain=1, seed=3, tremor=.009, walk=.02, readout=.025); bent = OUT / "bent.mp4"; film("bent", world, **k); film("straight", world, **{**k, "readout": 0}); a = shake(motion(bent))
+    middle = lambda p: np.stack([f[90:-90, 160:-160] for f in frames(p)]).astype(np.int16)
+    # Only the wobble: the film a camera without a rolling shutter would have made, just as shaky.
+    said, mesh = steady(bent, .14, "fill", "only-wobble"); render(bent, mesh, OUT / "unbent.mp4"); want = middle(OUT / "straight.mp4"); was, now = (float(np.abs(middle(p) - want).mean()) for p in (bent, OUT / "unbent.mp4")); b = shake(motion(OUT / "unbent.mp4"))
+    check("only the wobble", now < .35 * was and b > .8 * a, f"difference to a film without wobble {was:.1f} -> {now:.1f}, shake {a:.2f} -> {b:.2f}")
+    said, mesh = steady(bent, .14, "only-wobble"); over = render(bent, mesh, OUT / "unbent-cut.mp4"); check("only the wobble, cut", over < .5 and said["crop"] < .14, f"crop {said['crop']:.3f}, outside {over:.2f} px")
+    # Only the shake: calmer, but the bending stays, so less calm than with both.
+    said, mesh = steady(bent, .14, "only-shake"); over = render(bent, mesh, OUT / "only-shake.mp4"); b = shake(motion(OUT / "only-shake.mp4")); said, mesh = steady(bent, .14); render(bent, mesh, OUT / "both.mp4"); c = shake(motion(OUT / "both.mp4"))
+    check("only the shake", over < .5 and c < b < .3 * a, f"shake {a:.2f} -> {b:.2f}, with both {c:.2f}")
+    # Nothing cut: as calm, the picture keeps its size, and no more than allowed is missing at the edges.
+    said, mesh = steady(bent, .14, "fill"); over = render(bent, mesh, OUT / "fill.mp4"); d = shake(motion(OUT / "fill.mp4")); size = float(np.median((mesh[:, 16, -1, 0] - mesh[:, 16, 0, 0])))
+    check("nothing cut", d < .12 * a and abs(size - 1) < .02 and over <= .07 * 1280 + 1, f"shake {a:.2f} -> {d:.2f}, width {size:.3f}, missing at most {over:.0f} px")
+    # Own movements: a slow pan stays where it was, the trembling goes.
+    film("own", world, seconds=6, seed=5, pan=.25, tremor=.006, walk=0, roll=.004, grain=1); own = OUT / "own.mp4"; x = shake(motion(own)); far = {}
+    for name, w in (("calmest", ()), ("own movements", ("follow",))):
+        said, mesh = steady(own, .2, *w); render(own, mesh, OUT / "t.mp4"); far[name] = (shake(motion(OUT / "t.mp4")), float(np.abs(mesh[:, 16, 16] - .5).max() * 1280))
+    check("own movements", far["own movements"][0] < .25 * x and far["own movements"][1] < far["calmest"][1], f"shake {x:.2f} -> " + ", ".join(f"{n}: {s:.2f}, up to {m:.0f} px away from the filmed path" for n, (s, m) in far.items()))
+
 # ---------------------------------------------------------------- real films
 
 def real(path):
@@ -123,7 +145,7 @@ def real(path):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", path, "-t", "15", "-an", "-c:v", "libx264", "-crf", "16", "-preset", "veryfast", "-pix_fmt", "yuv420p", short], check=True)
     a = shake(motion(short)); text = f"shake {a:.2f}"; best = None
     for crop in (.08, .14, .22):
-        said, mesh = steady(short, crop, fps); out = OUT / f"{name}-{int(crop*100):02d}.mp4"; over = render(short, mesh, out, fps); b = shake(motion(out)); best = b
+        said, mesh = steady(short, crop, fps=fps); out = OUT / f"{name}-{int(crop*100):02d}.mp4"; over = render(short, mesh, out, fps); b = shake(motion(out)); best = b
         text += f" | crop {said['crop']:.3f} -> {b:.2f} ({100*(1-b/a):.0f} %)"
         if over >= .5: check(name + " borders", False, f"{over:.1f} px outside")
     vid = OUT / f"{name}-vidstab.mp4"; t = OUT / "t.trf"
@@ -134,7 +156,7 @@ def real(path):
 
 if "--film" in sys.argv: world = scene(); film("shaky", world, seconds=6, grain=2); film("hd", world, seconds=3, W=1920, H=1080, grain=2); sys.exit()
 build()
-if "--real-only" not in sys.argv: made_up()
+if "--real-only" not in sys.argv: made_up(); advanced()
 for f in sys.argv[2:]:
     if not f.startswith("--"): real(f)
 print("FAILED: " + ", ".join(failed) if failed else "ALL GOOD"); sys.exit(bool(failed))

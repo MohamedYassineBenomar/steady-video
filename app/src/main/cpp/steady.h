@@ -40,6 +40,15 @@ private:
     void corners(const Grey& g, std::vector<float>& places);
 };
 
+// What the user wants.
+struct Wish {
+    double crop = 0.14;                                      // share of width and height that may go, or be filled in
+    bool fill = false;                                       // nothing is cut: the picture keeps its size, its edges get filled
+    bool shake = true;                                       // calm the camera's path
+    bool wobble = true;                                      // straighten what bends because the rows are not filmed at once
+    bool follow = false;                                     // stay close to the filmed path, only take out the trembling
+};
+
 struct Result { double crop = 0, shakeBefore = 0, shakeAfter = 0, readout = 0, lens = 0, followed = 0; };
 
 class Study {
@@ -47,8 +56,11 @@ public:
     Study(int width, int height);
     void add(const uint8_t* grey, int w, int h, double seconds);
     void finish();
-    Result plan(double crop);                                // crop: share of width and height that may go
-    void mesh(int frame, int columns, int rows, float* out) const;  // (columns+1)*(rows+1) pairs, 0..1 from the top left
+    Result plan(const Wish& wish);
+    // For (columns+1)*(rows+1) spots of a new picture, where to take them from: pairs, 0..1 from the top left.
+    void mesh(int frame, int camera, int columns, int rows, float* out) const;  // from a filmed picture, as new picture `camera` sees it
+    void past(int camera, int columns, int rows, float* out) const;             // from the new picture before this one
+    int opening() const;                                     // how many pictures can help to fill the edges of the first
     int frames() const { return (int)time_.size(); }
     const std::vector<Vec>& turns() const { return turn_; }
     bool found(int i) const { return pairs_[i].ok; }
@@ -67,7 +79,9 @@ private:
     std::vector<Vec> curve_;                                 // four per picture: how it goes on within a picture
     std::vector<Vec> shift_;                                 // the planned correction of every picture
     std::vector<float> trust_;                               // 1: the whole correction, less where it would not fit
+    std::vector<Turn> way_;                                  // where the camera pointed
     double crop_ = 0;
+    Wish wish_;
 
     struct Eye;                                              // what source() needs to know about one picture
     double long_;                                            // the longer side in pixels
@@ -76,12 +90,14 @@ private:
     double refine(double lens, double readout, int from, int to, int rounds, int skip, bool judge, std::vector<Vec>& turn);
     void calibrate();
     Eye eye(int frame, double trust) const;
+    Turn camera(int i) const;                                // where the new camera points
+    double view(double crop) const { return wish_.fill ? 0 : crop; }
     void source(const Eye& eye, double x, double y, double crop, double& sx, double& sy) const;
     void reach(const Eye& eye, double crop, double& x, double& y) const;
     bool fits(int frame, double crop, double trust) const;
     std::vector<Vec> calm() const;                           // the turns that are left after the correction
     void smooth(std::vector<Vec> path, const std::vector<double>& mx, const std::vector<double>& my,
-                double crop, std::vector<Vec>& c) const;
+                std::vector<Vec>& c) const;
 };
 
 }  // namespace steady
