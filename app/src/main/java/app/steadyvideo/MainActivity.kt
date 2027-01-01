@@ -5,13 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.view.Gravity
-import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.WindowManager
-import android.media.MediaPlayer
 import android.content.Context
-import android.widget.FrameLayout
-import android.widget.VideoView
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -51,7 +46,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.PI
 import kotlin.math.sin
@@ -124,7 +118,7 @@ private fun App() {
                 Big("Choose a video") { pick() }
             }
             is State.Ready -> {
-                Player(s.film, Modifier.weight(1f))
+                key(s.film) { Player(s.film, Modifier.weight(1f)) }
                 Spacer(Modifier.height(18.dp))
                 Choice(listOf("Light", "Normal", "Strong"), PRESETS.indexOf(wish.cut)) { want(wish.copy(cut = PRESETS[it])) }
                 Text(wish.about(), color = Muted, modifier = Modifier.padding(vertical = 12.dp))
@@ -138,7 +132,7 @@ private fun App() {
             is State.Working -> Working(s)
             is State.Done -> {
                 var shown by remember(s.steady) { mutableIntStateOf(1) }
-                Player(if (shown == 1) s.steady else s.film, Modifier.weight(1f))
+                key(s.steady) { Player(if (shown == 1) s.steady else s.film, Modifier.weight(1f)) }
                 Spacer(Modifier.height(18.dp))
                 Choice(listOf("Before", "After"), shown) { shown = it }
                 Spacer(Modifier.height(10.dp))
@@ -258,34 +252,6 @@ private fun Flip(title: String, about: String, on: Boolean, flip: (Boolean) -> U
         Column(Modifier.weight(1f)) { Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold); Text(about, color = Muted, fontSize = 15.sp) }
         Switch(on, null)
     }
-}
-
-/** Plays a video again and again. Another film goes on at the same place, to compare. A tap pauses. */
-@Composable
-private fun Player(film: Uri, modifier: Modifier) {
-    AndroidView(
-        factory = { context ->
-            val video = VideoView(context)
-            video.setOnClickListener { if (video.isPlaying) video.pause() else video.start() }
-            video.setOnErrorListener { _, _, _ -> true }     // no system message on top of ours
-            FrameLayout(context).apply { addView(video, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER)) }
-        },
-        modifier = modifier.fillMaxWidth(),
-        update = { frame ->
-            val video = frame.getChildAt(0) as VideoView
-            if (video.tag != film) {
-                val at = if (video.tag == null) 0 else video.currentPosition
-                video.tag = film
-                video.setOnPreparedListener { player: MediaPlayer ->
-                    player.isLooping = true
-                    if (at > 0) video.seekTo(at)
-                    video.start()
-                }
-                video.setVideoURI(film)
-            }
-        },
-        onRelease = { (it.getChildAt(0) as VideoView).stopPlayback() },
-    )
 }
 
 /** A shaking line that becomes calm. */

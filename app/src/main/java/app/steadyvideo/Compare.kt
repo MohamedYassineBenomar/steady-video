@@ -4,9 +4,13 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.graphics.SurfaceTexture
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.net.Uri
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
@@ -28,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -40,104 +45,122 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
-import kotlinx.coroutines.delay
 import kotlin.math.abs
 
-/** Two films that play as one. The second is heard, the silent first is kept beside it. */
-private class Twin(context: Context, films: List<Uri>, guess: Float) : AutoCloseable {
-    var at by mutableIntStateOf(0); private set
+/**
+ * One film, or two that play as one: the last is heard, the silent first is kept beside it. They play again and again.
+ * Android's players are only touched on a thread of their own: when a phone's video decoder is slow, the screen goes on.
+ */
+private class Films(context: Context, private val films: List<Uri>, guess: Float, from: Int = 0) : AutoCloseable {
+    var at by mutableIntStateOf(from); private set
     var length by mutableIntStateOf(0); private set
     var shape by mutableFloatStateOf(guess); private set      // width / height
     var playing by mutableStateOf(true); private set
     var failed by mutableStateOf(false); private set
-    private val players = films.map { MediaPlayer() }
-    private val surfaces = arrayOfNulls<Surface>(2)
-    private val pace = floatArrayOf(1f, 1f)
+    private val thread = HandlerThread("films").apply { start() }
+    private val hand = Handler(thread.looper)
+    private var players = emptyList<MediaPlayer>()
+    private val surfaces = arrayOfNulls<Surface>(films.size)
+    private val pace = FloatArray(films.size) { 1f }
     private var speed = 1f
     private var prepared = 0
     private var seeking = 0
     private var next = -1                                     // where to go after the seek that is under way
-    private var held = false                                  // a finger is on the slider, or the app is not in sight
+    private var held = false                                  // a finger is on the slider
+    private var away = false                                  // the app is not in sight
     private var begun = false
     private var closed = false
     private var since = 0L
+    private val sound = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build()
+    private val loudest = context.getSystemService(AudioManager::class.java)
+    private val turn = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(sound)
+        .setOnAudioFocusChangeListener({ if (it == AudioManager.AUDIOFOCUS_LOSS || it == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) on { if (playing) turnOff() } }, hand).build()
 
-    init {
-        films.forEachIndexed { i, film ->
-            val p = players[i]
-            p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
-            p.setOnErrorListener { _, what, extra -> Log.w("Steady", "compare: player $i: $what $extra"); failed = true; true }
-            p.setOnPreparedListener {
-                prepared++
-                if (i == 0) p.setVolume(0f, 0f) else if (p.videoHeight > 0) shape = p.videoWidth.toFloat() / p.videoHeight
-                begin()
-            }
-            p.setOnSeekCompleteListener { arrived() }
-            p.setOnCompletionListener { if (playing && !held) seek(0) }
-            try { p.setDataSource(context, film); p.prepareAsync() } catch (e: Exception) { Log.w("Steady", "compare", e); failed = true }
-        }
+    init { on { players = films.map { MediaPlayer() }; players.forEachIndexed { i, p -> open(context.applicationContext, p, i) }; tick() } }
+
+    private fun on(work: () -> Unit) = hand.post {
+        if (!closed) try { work() } catch (e: Exception) { Log.w("Steady", "films", e); failed = true }
     }
 
-    fun show(i: Int, surface: Surface?) {
-        if (!closed) players[i].setSurface(surface)
-        surfaces[i]?.release(); surfaces[i] = surface
-        if (surface != null) { if (begun) seek(at) else begin() }
+    private fun open(context: Context, p: MediaPlayer, i: Int) {
+        p.setAudioAttributes(sound)
+        p.setOnErrorListener { _, what, extra -> Log.w("Steady", "films: player $i: $what $extra"); failed = true; true }
+        p.setOnPreparedListener {
+            prepared++
+            if (i < films.size - 1) p.setVolume(0f, 0f) else if (p.videoHeight > 0) shape = p.videoWidth.toFloat() / p.videoHeight
+            p.isLooping = films.size == 1
+            begin()
+        }
+        p.setOnSeekCompleteListener { on { arrived() } }
+        p.setOnCompletionListener { on { if (playing && !held && !away) seek(0) } }
+        p.setDataSource(context, films[i]); p.prepareAsync()
+    }
+
+    fun show(i: Int, texture: SurfaceTexture) = on { surfaces[i] = Surface(texture); players[i].setSurface(surfaces[i]); if (begun) seek(at) else begin() }
+    fun hide(i: Int, texture: SurfaceTexture) {
+        if (!hand.post { if (!closed) runCatching { players[i].setSurface(null) }; surfaces[i]?.release(); surfaces[i] = null; texture.release() }) texture.release()
     }
 
     private fun begin() {
-        if (begun || failed || prepared < 2 || surfaces.any { it == null }) return
-        begun = true; length = players.minOf { it.duration }; seek(0)
+        if (begun || failed || prepared < films.size || surfaces.any { it == null }) return
+        begun = true; length = players.minOf { it.duration }; seek(if (at < length - 200) at else 0)
     }
 
-    /** Both stop, go there, and go on together. */
+    /** All stop, go there, and go on together. */
     private fun seek(ms: Int) {
-        if (!begun || failed || closed) return
+        if (!begun || failed) return
         at = ms
         if (seeking > 0) { next = ms; return }
-        seeking = 2
+        seeking = films.size
         for (p in players) { if (p.isPlaying) p.pause(); p.seekTo(ms.toLong(), MediaPlayer.SEEK_CLOSEST) }
     }
 
     private fun arrived() {
-        if (closed || seeking == 0 || --seeking > 0) return
+        if (seeking == 0 || --seeking > 0) return
         val ms = next; next = -1
         if (ms >= 0) seek(ms) else run()
     }
 
     private fun run() {
-        if (!playing || held || !begun || failed || closed || seeking > 0) return
+        if (!playing || held || away || !begun || failed || seeking > 0) return
         since = SystemClock.elapsedRealtime()
-        players[1].setVolume(if (speed == 1f) 1f else 0f, if (speed == 1f) 1f else 0f)
+        loudest.requestAudioFocus(turn)
+        val loud = if (speed == 1f) 1f else 0f
+        players.last().setVolume(loud, loud)
         for (p in players) p.start()
-        for (i in 0..1) go(i, speed)
+        for (i in films.indices) go(i, speed)
     }
 
     private fun go(i: Int, pace: Float) {
         if (this.pace[i] == pace) return
         this.pace[i] = pace
         try { players[i].playbackParams = PlaybackParams().setSpeed(pace).setPitch(1f).setAudioFallbackMode(PlaybackParams.AUDIO_FALLBACK_MODE_DEFAULT) }
-        catch (e: Exception) { Log.w("Steady", "compare: speed $pace", e) }
+        catch (e: Exception) { Log.w("Steady", "films: speed $pace", e) }
     }
 
-    /** When they stop, both show the same moment. */
-    fun toggle() { if (!begun || failed) return; playing = !playing; if (playing) run() else seek(players[1].currentPosition) }
-    fun drag(ms: Int) { held = true; seek(ms) }
-    fun drop() { held = false; run() }
-    fun speed(new: Float) { speed = new; if (playing && begun) seek(players[1].currentPosition) }
-    fun sleep() { if (begun && !failed && !closed) { held = true; seek(players[1].currentPosition) } }
-    fun wake() { if (begun && held) { held = false; seek(at) } }
+    private fun turnOff() { playing = false; seek(players.last().currentPosition) }
 
-    private fun where(i: Int): Double {
-        val t = players[i].timestamp
-        return if (t == null || t.mediaClockRate <= 0) players[i].currentPosition.toDouble()
+    /** When they stop, all show the same moment. */
+    fun toggle() { on { if (begun && !failed) { if (playing) turnOff() else { playing = true; run() } } } }
+    fun drag(ms: Int) { at = ms; on { held = true; seek(ms) } }
+    fun drop() { on { held = false; run() } }
+    fun speed(new: Float) { on { speed = new; if (playing && begun) seek(players.last().currentPosition) } }
+    fun sleep() { on { if (!away) { away = true; loudest.abandonAudioFocusRequest(turn); if (begun) seek(players.last().currentPosition) } } }
+    fun wake() { on { if (away) { away = false; if (begun) seek(at) } } }
+
+    private fun where(p: MediaPlayer): Double {
+        val t = p.timestamp
+        return if (t == null || t.mediaClockRate <= 0) p.currentPosition.toDouble()
         else t.anchorMediaTimeUs / 1e3 + (System.nanoTime() - t.anchorSystemNanoTime) / 1e6 * t.mediaClockRate
     }
 
-    /** A little faster or slower until both are at the same moment again. */
-    fun tick() {
-        if (!playing || held || seeking > 0 || !begun || failed || closed) return
-        val ahead = where(0) - where(1)
-        at = players[1].currentPosition.coerceIn(0, length)
+    /** Five times a second: the silent one goes a little faster or slower until both are at the same moment again. */
+    private fun tick() {
+        hand.postDelayed({ if (!closed) on { tick() } }, 200)
+        if (!playing || held || away || seeking > 0 || !begun || failed) return
+        at = players.last().currentPosition.coerceIn(0, length)
+        if (films.size < 2) return
+        val ahead = where(players[0]) - where(players[1])
         Log.d("Steady", "compare: at $at, ahead ${ahead.toInt()}, speed $speed")
         when {
             abs(ahead) > 400 && SystemClock.elapsedRealtime() - since > 3000 -> seek(at)
@@ -146,7 +169,24 @@ private class Twin(context: Context, films: List<Uri>, guess: Float) : AutoClose
         }
     }
 
-    override fun close() { closed = true; players.forEach { it.release() } }
+    override fun close() {
+        hand.post { closed = true; loudest.abandonAudioFocusRequest(turn); players.forEach { it.release() }; for (i in surfaces.indices) { surfaces[i]?.release(); surfaces[i] = null } }
+        thread.quitSafely()
+    }
+}
+
+/** Plays a video again and again. Another film goes on at the same moment, to compare. A tap pauses. */
+@Composable
+fun Player(film: Uri, modifier: Modifier) {
+    val context = LocalContext.current
+    val last = remember { arrayOfNulls<Films>(1) }
+    val one = remember(film) { Films(context, listOf(film), 16f / 9, last[0]?.at ?: 0).also { last[0] = it } }
+    DisposableEffect(one) { onDispose { one.close() } }
+    LifecycleStartEffect(one) { one.wake(); onStopOrDispose { one.sleep() } }
+    BoxWithConstraints(modifier.fillMaxWidth().pointerInput(one) { detectTapGestures { one.toggle() } }, Alignment.Center) {
+        val w = min(maxWidth, maxHeight * one.shape)
+        key(one) { Picture(one, 0, "Video", Modifier.size(w, w / one.shape)) }
+    }
 }
 
 private val SPEEDS = listOf(1f, .5f, .25f)
@@ -155,7 +195,7 @@ private val SPEEDS = listOf(1f, .5f, .25f)
 @Composable
 fun Compare(before: Uri, after: Uri, tall: Boolean, close: () -> Unit) {
     val activity = LocalActivity.current ?: return
-    val twin = remember { Twin(activity, listOf(before, after), if (tall) 9f / 16 else 16f / 9) }
+    val twin = remember { Films(activity, listOf(before, after), if (tall) 9f / 16 else 16f / 9) }
     var split by remember { mutableStateOf(false) }
     var line by remember { mutableFloatStateOf(.5f) }
     var slow by remember { mutableIntStateOf(0) }
@@ -175,7 +215,6 @@ fun Compare(before: Uri, after: Uri, tall: Boolean, close: () -> Unit) {
         }
     }
     LifecycleStartEffect(twin) { twin.wake(); onStopOrDispose { twin.sleep() } }
-    LaunchedEffect(twin) { while (true) { delay(200); twin.tick() } }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().pointerInput(twin) { detectTapGestures { twin.toggle() } }) {
@@ -218,12 +257,12 @@ fun Compare(before: Uri, after: Uri, tall: Boolean, close: () -> Unit) {
 }
 
 @Composable
-private fun Picture(twin: Twin, i: Int, name: String, modifier: Modifier) = Box(modifier.semantics { contentDescription = name }) {
+private fun Picture(films: Films, i: Int, name: String, modifier: Modifier) = Box(modifier.semantics { contentDescription = name }) {
     AndroidView({ context ->
         TextureView(context).apply {
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                override fun onSurfaceTextureAvailable(texture: SurfaceTexture, w: Int, h: Int) = twin.show(i, Surface(texture))
-                override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean { twin.show(i, null); return true }
+                override fun onSurfaceTextureAvailable(texture: SurfaceTexture, w: Int, h: Int) { films.show(i, texture) }
+                override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean { films.hide(i, texture); return false }
                 override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, w: Int, h: Int) {}
                 override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {}
             }
