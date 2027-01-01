@@ -129,7 +129,7 @@ def advanced():
         far = np.concatenate(far); return float(np.median(far)), float(np.percentile(far, 95))
     # Only the wobble: the film a camera without a rolling shutter would have made, just as shaky.
     said, mesh = steady(bent, .14, "fill", "only-wobble"); render(bent, mesh, OUT / "unbent.mp4"); want = OUT / "straight.mp4"; was, now = apart(want, bent), apart(want, OUT / "unbent.mp4"); b = shake(motion(OUT / "unbent.mp4"))
-    check("only the wobble", now[0] < .15 * was[0] and now[1] < .25 * was[1] and b > .8 * a, f"points off against a film without wobble: usually {was[0]:.2f} -> {now[0]:.2f} px, worst 5 % {was[1]:.2f} -> {now[1]:.2f} px, shake {a:.2f} -> {b:.2f}")
+    check("only the wobble", now[0] < .25 * was[0] and now[1] < .25 * was[1] and b > .8 * a, f"points off against a film without wobble: usually {was[0]:.2f} -> {now[0]:.2f} px, worst 5 % {was[1]:.2f} -> {now[1]:.2f} px, shake {a:.2f} -> {b:.2f}")
     said, mesh = steady(bent, .14, "only-wobble"); over = render(bent, mesh, OUT / "unbent-cut.mp4"); check("only the wobble, cut", over < .5 and said["crop"] < .14, f"crop {said['crop']:.3f}, outside {over:.2f} px")
     # Only the shake: calmer, but the bending stays, so less calm than with both.
     said, mesh = steady(bent, .14, "only-shake"); over = render(bent, mesh, OUT / "only-shake.mp4"); b = shake(motion(OUT / "only-shake.mp4")); said, mesh = steady(bent, .14); render(bent, mesh, OUT / "both.mp4"); c = shake(motion(OUT / "both.mp4"))

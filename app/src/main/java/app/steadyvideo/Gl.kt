@@ -211,14 +211,14 @@ class Gl(window: Surface?) : AutoCloseable {
             in vec2 spot; in vec2 old; out vec4 color;
             vec2 there(vec2 p) { return (film * vec4(p.x, 1. - p.y, 0., 1.)).xy; }
             void main() {
-                vec2 size = vec2(textureSize(canvas, 0)), d = min(spot, 1. - spot) * size / (.02 * min(size.x, size.y));
-                float seen = smoothstep(0., 1., min(d.x, d.y));
+                vec2 size = vec2(textureSize(canvas, 0)), d = min(spot, 1. - spot) * size / min(size.x, size.y);
+                float seen = smoothstep(.006, .026, min(d.x, d.y));   // the outermost pixels of many films are dark
                 vec3 now = film4(there(clamp(spot, 0., 1.))).rgb;
                 vec3 made = now;
                 if (seen < 1.) {
                     vec2 mirror = 1. - abs(1. - abs(clamp(spot, -.9, 1.9)));
                     made = vec3(0.);
-                    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) made += texture(picture, there(clamp(mirror + vec2(x, y) * .006, 0., 1.))).rgb;
+                    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) made += texture(picture, there(clamp(mirror + vec2(x, y) * .006, .008, .992))).rgb;
                     made /= 25.;
                 }
                 vec4 was = canvas4(old);

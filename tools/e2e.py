@@ -160,17 +160,17 @@ def options(*taps):
     for t in taps: tap(t); time.sleep(.7)
 def made(name): path = OUT / f"{name}.mp4"; adb("pull", f"{ALBUM}/{films()[0]}", str(path)); return path
 
-share(wide.name); find("^Advanced options$", 60); options("^Back to normal$", "^Don't cut$"); shot("10-options"); shell("input swipe 540 1700 540 700 300"); time.sleep(1); shot("11-options-below"); tap("^Done$"); check("says that nothing is cut", bool(find("Nothing is cut", 10)))
+share(wide.name); find("^Advanced options$", 60); options("^Reset$", "^Don't cut$"); shot("10-options"); shell("input swipe 540 1700 540 700 300"); time.sleep(1); shot("11-options-below"); tap("^Done$"); check("says that nothing is cut", bool(find("Nothing is cut", 10)))
 tap("^Make it steady$"); said = wait_done(5); check("nothing cut", bool(said), str(said)); find("^Both$", 20); shot("12-filled"); judge("filled", wide, "holiday"); f = OUT / "filled.mp4"
 if f.exists(): look("filled", wide, f); z, r, r0 = scale(wide, f), rim(f), rim(wide); check("filled: same size, edges with detail", abs(z - 1) < .01 and r > .6 * r0, f"things are {z:.3f} times as large (cut: {scale(wide, OUT / 'wide.mp4'):.3f}), detail at the edges {r0:.2f} -> {r:.2f}")
 tap("^Both$"); time.sleep(4); shot("13-both"); check("both at once", bool(find("^Before$", 10)))
 
-tap("^Change$"); options("^Back to normal$", "^Only wobble$"); shell("input swipe 540 1700 540 700 300"); time.sleep(1); tap("^Sharper picture$"); tap("^Best quality$"); shot("14-options-wobble"); tap("^Done$"); tap("^Make it steady$"); said = wait_done(6)
+tap("^Change$"); options("^Reset$", "^Only wobble$"); shell("input swipe 540 1700 540 700 300"); time.sleep(1); tap("^Sharper picture$"); tap("^Best quality$"); shot("14-options-wobble"); tap("^Done$"); tap("^Make it steady$"); said = wait_done(6)
 check("only the wobble", bool(said) and bool(find("^Wobble corrected$", 30)), str(said)); shot("15-wobble"); w = made("wobble"); x, y = shake(motion(wide)), shake(motion(w)); check("still shakes as before", y > .7 * x, f"{x:.2f} -> {y:.2f}"); check("best quality", about(w)["rate"] > 1.3 * about(OUT / "wide.mp4")["rate"], f"{about(OUT / 'wide.mp4')['rate']} -> {about(w)['rate']}"); look("wobble", wide, w)
 
 real = sorted(Path("films").glob("Regular-18*")) if Path("films").exists() else []
 if real:
-    street = OUT / "street.mp4"; run("ffmpeg", "-v", "error", "-y", "-i", str(real[0]), "-t", "8", "-an", "-c:v", "libx264", "-crf", "17", "-pix_fmt", "yuv420p", str(street)); put(street); share(street.name); find("^Advanced options$", 60); options("^Back to normal$", "^Don't cut$"); shell("input swipe 540 1700 540 700 300"); time.sleep(1); tap("^Done$"); tap("^Make it steady$")
+    street = OUT / "street.mp4"; run("ffmpeg", "-v", "error", "-y", "-i", str(real[0]), "-t", "8", "-an", "-c:v", "libx264", "-crf", "17", "-pix_fmt", "yuv420p", str(street)); put(street); share(street.name); find("^Advanced options$", 60); options("^Reset$", "^Don't cut$"); shell("input swipe 540 1700 540 700 300"); time.sleep(1); tap("^Done$"); tap("^Make it steady$")
     said = wait_done(7); check("a real film with nothing cut", bool(said), str(said))
     if said: m = made("street-filled"); look("street", street, m); x, y = shake(motion(street)), shake(motion(m)); check("real: calm", y < .2 * x, f"shake {x:.2f} -> {y:.2f}, size {scale(street, m):.3f}, detail at the edges {rim(street):.2f} -> {rim(m):.2f}"); find("^Both$", 20); shot("16-street")
 else: print("no real film here", flush=True)

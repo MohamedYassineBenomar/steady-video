@@ -4,10 +4,19 @@ Android app that makes a shaky video calm. Choose a video (or share one from the
 
 Download: [Steady-Video.apk](https://github.com/MohamedYassineBenomar/steady-video/releases/latest/download/Steady-Video.apk)
 
+Afterwards the app shows the video before, after, or both at the same time.
+
 ## How it works
 1. **Reading the movement.** About 250 points are followed from every picture to the next. Together they give the camera's rotation, as a gyroscope would have measured it, also when people or cars move through the picture. The lens, and the time the sensor needs to read a picture from top to bottom, are found from the film itself.
 2. **Planning.** The app looks for the calmest camera path that still fits inside the filmed picture: standing still where possible, gliding where not. The strength decides how much border may go: up to 4, 7 or 11 % on each edge, and never more than needed. No black borders.
 3. **Building.** Every picture is drawn anew as the calm camera would have seen it, row by row in time, which also takes out the wobble ("jelly") of phone cameras. Size, frame rate and direction stay the same, and the sound is copied as it is.
+
+## Advanced options
+- **Edges: don't cut.** The picture keeps its size. Where the calm picture reaches beyond the filmed one, its edges are filled from other moments of the film: every new picture is laid over the one before it, moved to where the camera now points. The edges of the first picture come from the second and a half that follows. What nobody has filmed is a soft mirror image. Things that move across the edge can look smeared.
+- **How much** may be cut or filled in, from 1 to 15 % at each edge.
+- **Correct** both, only the shaking, or only the wobble.
+- **Camera movement:** the calmest path, or close to your own movements with only the trembling taken out.
+- **Sharper picture** and **best quality** (1.8 times the data).
 
 What it cannot do: take out the blur that fast shaking leaves inside a picture, or follow a film that is almost black.
 

@@ -117,7 +117,7 @@ object Work {
 
     private fun notes(wish: Wish, plan: Plan, sounds: Boolean) = buildList {
         val edge = kotlin.math.ceil(plan.crop * 50).toInt()
-        add(if (wish.fill) "Nothing cut. Edges filled in where needed, up to $edge%" else "Cut $edge% off each edge")
+        add(if (wish.fill) "Nothing cut. Up to $edge% filled in" else "Cut $edge% off each edge")
         if (wish.fix != Fix.Wobble && plan.less in 1..79 && wish.cut < 11 && !wish.own) add("Still too much movement? Press Change and choose Strong.")
         if (!sounds) add("The sound of this video could not be copied.")
         if (plan.followed < .6) add("Parts are too dark or blurred to follow, so they may still shake.")

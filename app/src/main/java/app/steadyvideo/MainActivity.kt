@@ -214,8 +214,11 @@ private fun Choice(titles: List<String>, chosen: Int, choose: (Int) -> Unit) {
 private fun Options(wish: Wish, want: (Wish) -> Unit, close: () -> Unit) {
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Ink, contentColor = Paper) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp)) {
-            Text("Advanced options", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Part("Edges", if (wish.fill) "The whole picture stays. Missing edges are filled from other moments of the video." else "Zooms in a little. The sharpest and safest result.")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Advanced options", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton({ want(Wish()) }, Modifier.heightIn(min = 48.dp)) { Text("Reset", fontSize = 16.sp) }
+            }
+            Part("Edges", if (wish.fill) "The whole picture stays. Missing edges are filled from other moments of the video. People crossing the edge can look smeared." else "Zooms in a little. The sharpest and safest result.")
             Choice(listOf("Cut", "Don't cut"), if (wish.fill) 1 else 0) { want(wish.copy(fill = it == 1)) }
             Part(if (wish.fill) "Fill in at most ${wish.cut}% at each edge" else "Cut at most ${wish.cut}% off each edge", "More gives a calmer video. It never uses more than it needs.")
             Slider(wish.cut.toFloat(), { want(wish.copy(cut = Math.round(it))) }, valueRange = 1f..15f, steps = 13, colors = SliderDefaults.colors(inactiveTrackColor = Panel))
@@ -234,7 +237,6 @@ private fun Options(wish: Wish, want: (Wish) -> Unit, close: () -> Unit) {
             Flip("Best quality", "The file gets almost twice as large", wish.best) { want(wish.copy(best = it)) }
             Spacer(Modifier.height(14.dp))
             Big("Done", close)
-            TextButton({ want(Wish()) }, Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp).heightIn(min = 48.dp)) { Text("Back to normal", color = Paper, fontSize = 16.sp) }
         }
     }
 }
