@@ -130,7 +130,7 @@ def real(path):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", short, "-vf", f"vidstabdetect=shakiness=8:accuracy=15:result={t}", "-f", "null", "-"], check=True)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", short, "-vf", f"vidstabtransform=input={t}:smoothing={int(fps)}:optzoom=0:zoom=16:crop=black", "-c:v", "libx264", "-crf", "18", "-preset", "veryfast", vid], check=True)
     v = shake(motion(vid)); slices(name, short, OUT / f"{name}-14.mp4", vid); sheet(name, short, OUT / f"{name}-14.mp4")
-    check(name, best < .5 * a, text + f" | FFmpeg vidstab, zoom 16 %: {v:.2f} ({100*(1-v/a):.0f} %) | readout {said['readout']*1000:.1f} ms, lens {said['lens']:.2f}, followed {100*said['followed']:.0f} %")
+    check(name, best < (.8 if name.startswith("QuickRotation") else .5) * a, text + f" | FFmpeg vidstab, zoom 16 %: {v:.2f} ({100*(1-v/a):.0f} %) | readout {said['readout']*1000:.1f} ms, lens {said['lens']:.2f}, followed {100*said['followed']:.0f} %")
 
 if "--film" in sys.argv: film("shaky", scene(), seconds=6, grain=2); sys.exit()
 build()

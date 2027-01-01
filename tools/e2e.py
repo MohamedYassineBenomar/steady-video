@@ -47,7 +47,9 @@ def sound(path): return subprocess.run(["ffmpeg", "-v", "error", "-i", str(path)
 def films(): return [x.strip() for x in shell(f"ls -t '{ALBUM}' 2>/dev/null").splitlines() if x.strip()]  # the newest first
 def ids(): return dict(reversed(x) for x in re.findall(r"_id=(\d+), _display_name=([^\n\r,]+)", shell("content query --uri content://media/external/video/media --projection _id:_display_name")))
 def put(path):
-    adb("push", str(path), f"/sdcard/Movies/{path.name}"); shell("content call --uri content://media --method scan_volume --arg external_primary")
+    adb("push", str(path), f"/sdcard/Movies/{path.name}")
+    if API < 30: shell(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Movies/{path.name}")
+    else: shell("content call --uri content://media --method scan_volume --arg external_primary")
     for _ in range(30):
         if path.name in ids(): return
         time.sleep(1)
@@ -92,13 +94,14 @@ for _ in range(6):
     if "Success" in r.stdout: break
     time.sleep(15)
 else: sys.exit("the app could not be installed: " + r.stdout + r.stderr)
+API = int(shell("getprop ro.build.version.sdk"))
 shell("settings put system screen_off_timeout 1800000; logcat -G 8M; logcat -c; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
 put(wide)
 
 # ---------------------------------------------------------------- the way most people go
 shell(f"am start -W -n {APP}/.MainActivity"); check("start", bool(find("^Choose a video$", 90))); shot("1-start")
-tap("^Choose a video$"); time.sleep(4); shot("2-picker")
-if tap(r"(?i)^(video|media|photo).*(taken|20\d\d)|holiday", 40):
+if API >= 33: tap("^Choose a video$"); time.sleep(4); shot("2-picker")
+if API >= 33 and tap(r"(?i)^(video|media|photo).*(taken|20\d\d)|holiday", 40):
     for _ in range(3):
         if find("^Make it steady$", 8): break
         if find(r"^(Add|Done|Select).*", 3): tap(r"^(Add|Done|Select).*", 3)
@@ -106,11 +109,11 @@ if tap(r"(?i)^(video|media|photo).*(taken|20\d\d)|holiday", 40):
 else: share(wide.name)
 tap("^Strong$"); check("strength", bool(find("11% off", 10))); tap("^Normal$")
 tap("^Make it steady$"); time.sleep(3); shot("4-question"); 
-if find("^Allow$", 8): tap("^Allow$")
+if API >= 33 and find("^Allow$", 8): tap("^Allow$")
 time.sleep(4); shot("5-working")
 said = wait_done(1); check("done", bool(said), str(said))
 check("says what it did", bool(find(r"\d+% less shaking", 30))); time.sleep(2); shot("6-after"); tap("^Before$"); time.sleep(3); shot("7-before"); tap("^After$"); time.sleep(2)
-judge("wide", wide, r"\d{8}_\d{6}|holiday")
+judge("wide", wide, r"(\d{8}_\d{6}|holiday)")
 
 # ---------------------------------------------------------------- shared from the gallery, upright, H.265, and the user leaves
 put(tall); share(tall.name); tap("^Make it steady$", 60); time.sleep(3); shell("input keyevent KEYCODE_HOME")

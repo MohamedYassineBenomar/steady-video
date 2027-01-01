@@ -122,6 +122,7 @@ private fun App() {
                 Spacer(Modifier.height(16.dp))
                 Text(if (s.less > 0) "${s.less}% less shaking" else "This video was already steady", fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 Text("Saved in your gallery, album Steady Video", color = Muted, modifier = Modifier.padding(top = 4.dp))
+                if (s.more) Text("Still too much movement? Press Other strength and choose Strong.", color = Muted, modifier = Modifier.padding(top = 4.dp))
                 if (s.silent) Text("The sound of this video could not be copied.", color = Amber, modifier = Modifier.padding(top = 4.dp))
                 if (s.lost) Text("Parts are too dark or blurred to follow, so they may still shake.", color = Amber, modifier = Modifier.padding(top = 4.dp))
                 Spacer(Modifier.height(16.dp))

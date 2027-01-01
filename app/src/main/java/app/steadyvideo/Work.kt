@@ -32,7 +32,7 @@ sealed interface State {
     data object Start : State
     data class Ready(val film: Uri) : State
     data class Working(val film: Uri, val building: Boolean, val share: Float, val left: Int?) : State
-    data class Done(val film: Uri, val steady: Uri, val less: Int, val edge: Double, val lost: Boolean, val silent: Boolean) : State
+    data class Done(val film: Uri, val steady: Uri, val less: Int, val edge: Double, val lost: Boolean, val silent: Boolean, val more: Boolean) : State
     data class Failed(val film: Uri?, val reason: String) : State
 }
 
@@ -99,7 +99,7 @@ object Work {
             }
             files.update(target, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
             Log.i("Steady", "done in ${SystemClock.elapsedRealtime() - began} ms, crop ${plan.crop}, less ${plan.less}")
-            state.value = State.Done(uri, target, plan.less, plan.crop / 2, plan.followed < .6, !sounds)
+            state.value = State.Done(uri, target, plan.less, plan.crop / 2, plan.followed < .6, !sounds, plan.less in 1..79 && strength != Strength.Strong)
         } catch (e: Throwable) {
             target?.let { runCatching { files.delete(it, null, null) } }
             if (e is Stopped) state.value = State.Ready(uri)

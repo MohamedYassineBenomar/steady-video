@@ -566,9 +566,12 @@ std::vector<Vec> Study::calm() const {
 // Finds the corrections c that make path + c as calm as possible: little speed and little change of speed,
 // like a camera on rails, while the picture stays inside its margins. Solved by ADMM: one step makes the
 // path calm, the next pulls it back inside, until both agree.
-void Study::smooth(const std::vector<Vec>& path, const std::vector<double>& mx, const std::vector<double>& my,
+void Study::smooth(std::vector<Vec> path, const std::vector<double>& mx, const std::vector<double>& my,
                    double crop, std::vector<Vec>& c) const {
     const int n = (int)path.size();
+    // Tilting moves the picture less than turning does, so it counts for less. The room goes to what the eye sees most.
+    const double tilt = 0.5;
+    for (int i = 0; i < n; i++) { path[i].z *= tilt; c[i].z *= tilt; }
     std::vector<double> h(n - 1);
     for (int i = 0; i + 1 < n; i++) h[i] = std::min(4.0, std::max(0.25, (time_[i + 1] - time_[i]) / gap_));
     // The matrix of the calm: three diagonals of a symmetric one.
@@ -602,7 +605,7 @@ void Study::smooth(const std::vector<Vec>& path, const std::vector<double>& mx, 
     factor();
     // How far the corners of the picture go for a correction: u for left and right, v for up and down.
     const double X = halfW_ * (1 - crop) / lens_, Y = halfH_ * (1 - crop) / lens_;
-    const Vec u = Vec{X * Y, 1 + X * X, Y} * lens_, v = Vec{1 + Y * Y, X * Y, X} * lens_;
+    const Vec u = Vec{X * Y, 1 + X * X, Y / tilt} * lens_, v = Vec{1 + Y * Y, X * Y, X / tilt} * lens_;
     const double uu = dot(u, u), vv = dot(v, v);
     auto keep = [&](Vec p, int i) {                          // the nearest correction that stays inside
         const Vec a{std::abs(p.x), std::abs(p.y), std::abs(p.z)};
@@ -649,6 +652,7 @@ void Study::smooth(const std::vector<Vec>& path, const std::vector<double>& mx, 
             }
         }
     }
+    for (Vec& v : c) v.z /= tilt;
 }
 
 Result Study::plan(double crop) {

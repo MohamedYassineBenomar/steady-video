@@ -80,7 +80,7 @@ private:
     void reach(const Eye& eye, double crop, double& x, double& y) const;
     bool fits(int frame, double crop, double trust) const;
     std::vector<Vec> calm() const;                           // the turns that are left after the correction
-    void smooth(const std::vector<Vec>& path, const std::vector<double>& mx, const std::vector<double>& my,
+    void smooth(std::vector<Vec> path, const std::vector<double>& mx, const std::vector<double>& my,
                 double crop, std::vector<Vec>& c) const;
 };
 
