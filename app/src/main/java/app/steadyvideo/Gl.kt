@@ -49,7 +49,10 @@ class Gl(window: Surface?) : AutoCloseable {
             val f = part(GL_FRAGMENT_SHADER, text); if (f == 0) continue
             val p = glCreateProgram(); glAttachShader(p, part(GL_VERTEX_SHADER, vertex)); glAttachShader(p, f); glLinkProgram(p)
             val ok = IntArray(1); glGetProgramiv(p, GL_LINK_STATUS, ok, 0)
-            if (ok[0] != 0) return p
+            if (ok[0] == 0) continue
+            // "picture" reads from slot 0 and "canvas" from slot 1. Told later, the first picture drawn would be black on some phones.
+            glUseProgram(p); glUniform1i(glGetUniformLocation(p, "canvas"), 1); glUseProgram(0)
+            return p
         }
         error("no shader works: ${glGetError()}")
     }
@@ -144,7 +147,6 @@ class Gl(window: Surface?) : AutoCloseable {
         last = 1 - last
         glBindFramebuffer(GL_FRAMEBUFFER, desk[last])
         bend(filled, matrix, mesh, past, w, h)
-        glUniform1i(glGetUniformLocation(filled, "canvas"), 1)
         glUniform1f(glGetUniformLocation(filled, "under"), if (under) 1f else 0f)
         glDrawElements(GL_TRIANGLES, N * N * 6, GL_UNSIGNED_SHORT, corners)
         glBindFramebuffer(GL_FRAMEBUFFER, 0)
@@ -155,7 +157,6 @@ class Gl(window: Surface?) : AutoCloseable {
         glViewport(0, 0, w, h)
         glUseProgram(shown)
         glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, canvas[last]); glActiveTexture(GL_TEXTURE0)
-        glUniform1i(glGetUniformLocation(shown, "canvas"), 1)
         glUniform1f(glGetUniformLocation(shown, "extra"), extra)
         glDrawArrays(GL_TRIANGLES, 0, 3)
         show(micros)
