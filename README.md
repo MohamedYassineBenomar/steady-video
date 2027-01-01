@@ -4,7 +4,8 @@ Android app that makes a shaky video calm. Choose a video (or share one from the
 
 Download: [Steady-Video.apk](https://github.com/MohamedYassineBenomar/steady-video/releases/latest/download/Steady-Video.apk)
 
-Afterwards the app shows the video before, after, or both at the same time.
+## Compare
+**Compare side by side** fills the screen: the video as it was on the left, the steady one on the right, always at the same moment. Or **One picture** with a line to drag: left of it before, right of it after. Play at full, half or quarter speed, pause, or go to any moment.
 
 ## How it works
 1. **Reading the movement.** About 250 points are followed from every picture to the next. Together they give the camera's rotation, as a gyroscope would have measured it, also when people or cars move through the picture. The lens, and the time the sensor needs to read a picture from top to bottom, are found from the film itself.

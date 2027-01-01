@@ -8,7 +8,6 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.WindowManager
-import android.media.AudioManager
 import android.media.MediaPlayer
 import android.content.Context
 import android.widget.FrameLayout
@@ -57,9 +56,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.PI
 import kotlin.math.sin
 
-private val Ink = Color(0xFF0E1420)
-private val Panel = Color(0xFF1A2233)
-private val Paper = Color(0xFFF4F1EA)
+internal val Ink = Color(0xFF0E1420)
+internal val Panel = Color(0xFF1A2233)
+internal val Paper = Color(0xFFF4F1EA)
 private val Muted = Color(0xFFA9B2C3)
 private val Amber = Color(0xFFFFB454)
 
@@ -108,8 +107,10 @@ private fun App() {
     val start = { film: Uri ->                               // the answer only decides whether a message may appear
         if (Build.VERSION.SDK_INT >= 33) { waiting = film; ask.launch(Manifest.permission.POST_NOTIFICATIONS) } else Work.start(context, film, wish)
     }
+    var compare by remember(state) { mutableStateOf(false) }
     BackHandler(state is State.Ready || state is State.Done || state is State.Failed) { Work.choose(null) }
 
+    (state as? State.Done)?.let { if (compare) return Compare(it.film, it.steady, it.tall) { compare = false } }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         when (val s = state) {
             State.Start -> {
@@ -136,11 +137,15 @@ private fun App() {
             }
             is State.Working -> Working(s)
             is State.Done -> {
-                var shown by remember(s.steady) { mutableIntStateOf(2) }
-                if (shown == 1) Both(s.film, s.steady, s.tall, Modifier.weight(1f)) else Player(if (shown == 2) s.steady else s.film, Modifier.weight(1f))
+                var shown by remember(s.steady) { mutableIntStateOf(1) }
+                Player(if (shown == 1) s.steady else s.film, Modifier.weight(1f))
                 Spacer(Modifier.height(18.dp))
-                Choice(listOf("Before", "Both", "After"), shown) { shown = it }
-                Spacer(Modifier.height(16.dp))
+                Choice(listOf("Before", "After"), shown) { shown = it }
+                Spacer(Modifier.height(10.dp))
+                Button({ compare = true }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(Panel, Paper)) {
+                    Text("Compare side by side", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(Modifier.height(14.dp))
                 Text(s.title, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 for (note in s.notes) Text(note, color = Muted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
                 Text("Saved in your gallery, album Steady Video", color = Muted, modifier = Modifier.padding(top = 4.dp))
@@ -196,7 +201,7 @@ private fun Small(text: String, press: () -> Unit) = TextButton(press, Modifier.
 
 /** One of a few, side by side. */
 @Composable
-private fun Choice(titles: List<String>, chosen: Int, choose: (Int) -> Unit) {
+internal fun Choice(titles: List<String>, chosen: Int, choose: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).padding(4.dp).selectableGroup()) {
         titles.forEachIndexed { i, title ->
             Box(
@@ -255,38 +260,13 @@ private fun Flip(title: String, about: String, on: Boolean, flip: (Boolean) -> U
     }
 }
 
-/** Two players that start and stop together. */
-private class Duo {
-    private val ready = mutableSetOf<VideoView>()
-    fun ready(video: VideoView) { ready += video; if (ready.size == 2) ready.forEach { it.seekTo(0); it.start() } }
-    fun tap() { val play = ready.none { it.isPlaying }; ready.forEach { if (play) it.start() else it.pause() } }
-}
-
-/** Before and after at the same time, with the sound of one. */
-@Composable
-private fun Both(before: Uri, after: Uri, tall: Boolean, modifier: Modifier) {
-    val duo = remember(before, after) { Duo() }
-    val one = @Composable { title: String, film: Uri, loud: Boolean, place: Modifier ->
-        Column(place, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(title, color = Muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 4.dp))
-            Player(film, Modifier.weight(1f), duo, loud)
-        }
-    }
-    if (tall) Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        one("Before", before, false, Modifier.weight(1f)); one("After", after, true, Modifier.weight(1f))
-    } else Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        one("Before", before, false, Modifier.weight(1f)); one("After", after, true, Modifier.weight(1f))
-    }
-}
-
 /** Plays a video again and again. Another film goes on at the same place, to compare. A tap pauses. */
 @Composable
-private fun Player(film: Uri, modifier: Modifier, duo: Duo? = null, loud: Boolean = true) {
+private fun Player(film: Uri, modifier: Modifier) {
     AndroidView(
         factory = { context ->
             val video = VideoView(context)
-            video.setOnClickListener { if (duo != null) duo.tap() else if (video.isPlaying) video.pause() else video.start() }
-            if (duo != null) video.setAudioFocusRequest(AudioManager.AUDIOFOCUS_NONE)  // or one would silence the other
+            video.setOnClickListener { if (video.isPlaying) video.pause() else video.start() }
             video.setOnErrorListener { _, _, _ -> true }     // no system message on top of ours
             FrameLayout(context).apply { addView(video, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER)) }
         },
@@ -298,8 +278,8 @@ private fun Player(film: Uri, modifier: Modifier, duo: Duo? = null, loud: Boolea
                 video.tag = film
                 video.setOnPreparedListener { player: MediaPlayer ->
                     player.isLooping = true
-                    if (!loud) player.setVolume(0f, 0f)
-                    if (duo != null) duo.ready(video) else { if (at > 0) video.seekTo(at); video.start() }
+                    if (at > 0) video.seekTo(at)
+                    video.start()
                 }
                 video.setVideoURI(film)
             }

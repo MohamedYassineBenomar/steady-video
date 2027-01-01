@@ -66,6 +66,28 @@ def wait_done(times, wait=420):
 
 wait_done.failed = 0
 
+# ---------------------------------------------------------------- before and after at the same time
+def grey(f): return cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
+def screen(name): shot(name); return grey(cv2.imread(str(OUT / f"{name}.png")))
+def boxes(): return {text: box for text, box in nodes() if text}
+def moment(seen, box, path, x0=.15, x1=.85):
+    """Which picture of the film is shown in that part of the screen."""
+    l, t, r, b = box; w, h = r - l, b - t; part = (slice(int(h * .2), int(h * .85)), slice(int(w * x0), int(w * x1)))
+    here = seen[t:b, l:r][part].astype(float); d = [float(np.abs(cv2.resize(grey(f), (w, h), interpolation=cv2.INTER_AREA)[part] - here).mean()) for f in frames(path)]
+    k = int(np.argmin(d)); return k, round(d[k], 1)
+def ticks(since=0):
+    """What the two players said about themselves: when, where, how far apart, how fast."""
+    return [tuple(map(float, x)) for x in re.findall(r"(\d+\.\d+) .*compare: at (\d+), ahead (-?\d+), speed ([\d.]+)", adb("logcat", "-d", "-v", "epoch", "-s", "Steady"))][since:]
+def compare(name, source, made, press):
+    """Opens the comparison, stops it with a tap on the picture at [press], and looks whether both show the same moment."""
+    begun = len(ticks()); tap("^Compare side by side$"); time.sleep(6); screen(f"{name}-playing"); shell("input tap %d %d" % press); time.sleep(3)
+    at = boxes(); seen = screen(f"{name}-still"); a, b = at.get("Video before"), at.get("Video after")
+    if not (a and b): check(f"{name}: both are there", False, str(list(at)[:20])); return None
+    check(f"{name}: old on the left, new on the right", a[2] <= b[0] and abs(a[1] - b[1]) < 4 and a[2] - a[0] == b[2] - b[0], f"{a} {b} on {seen.shape[1]}x{seen.shape[0]}")
+    (i, x), (j, y) = moment(seen, a, source), moment(seen, b, made); check(f"{name}: the same moment", abs(i - j) <= 1 and max(x, y) < 14, f"picture {i} (off by {x}) and {j} (off by {y})")
+    t = ticks(begun); d = [abs(v[2]) for v in t[5:]]; check(f"{name}: together while playing", len(d) > 8 and np.median(d) < 40 and max(d[-4:]) < 80, f"apart by {np.median(d) if d else '?'} ms, {[int(v[2]) for v in t]}")
+    return a, b
+
 def judge(name, source, wanted, limit=.3):
     """The film the app made, against the one it was made from."""
     found = films(); made = OUT / f"{name}.mp4"
@@ -124,6 +146,7 @@ put(tall); share(tall.name); tap("^Make it steady$", 60); time.sleep(3); shell("
 said = wait_done(2); check("goes on in the background", bool(said), str(said)); time.sleep(2)
 check("says that it is ready", "Your steady video is ready" in shell("dumpsys notification --noredact"))
 shell(f"am start -W -n {APP}/.MainActivity"); check("still there", bool(find(r"\d+% less shaking", 30))); time.sleep(2); shot("8-upright"); judge("tall", tall, "upright")
+if compare("compare-tall", tall, OUT / "tall.mp4", (300, 900)): tap("^Close$"); check("closed", bool(find("^Share$", 20)))
 
 # ---------------------------------------------------------------- another strength uses what is known already
 tap("^Change$"); tap("^Strong$"); before = len(films()); tap("^Make it steady$"); said = wait_done(3); check("another strength", bool(said) and len(films()) == before + 1, f"{said} {films()}")
@@ -161,9 +184,8 @@ def options(*taps):
 def made(name): path = OUT / f"{name}.mp4"; adb("pull", f"{ALBUM}/{films()[0]}", str(path)); return path
 
 share(wide.name); find("^Advanced options$", 60); options("^Reset$", "^Don't cut$"); shot("10-options"); shell("input swipe 540 1700 540 700 300"); time.sleep(1); shot("11-options-below"); tap("^Done$"); check("says that nothing is cut", bool(find("Nothing is cut", 10)))
-tap("^Make it steady$"); said = wait_done(5); check("nothing cut", bool(said), str(said)); find("^Both$", 20); shot("12-filled"); judge("filled", wide, "holiday"); f = OUT / "filled.mp4"
+tap("^Make it steady$"); said = wait_done(5); check("nothing cut", bool(said), str(said)); find("^Compare side by side$", 20); shot("12-filled"); judge("filled", wide, "holiday"); f = OUT / "filled.mp4"
 if f.exists(): look("filled", wide, f); z, r, r0 = scale(wide, f), rim(f), rim(wide); check("filled: same size, edges with detail", abs(z - 1) < .01 and r > .6 * r0, f"things are {z:.3f} times as large (cut: {scale(wide, OUT / 'wide.mp4'):.3f}), detail at the edges {r0:.2f} -> {r:.2f}")
-tap("^Both$"); time.sleep(4); shot("13-both"); check("both at once", bool(find("^Before$", 10)))
 
 tap("^Change$"); options("^Reset$", "^Only wobble$"); shell("input swipe 540 1700 540 700 300"); time.sleep(1); tap("^Sharper picture$"); tap("^Best quality$"); shot("14-options-wobble"); tap("^Done$"); tap("^Make it steady$"); said = wait_done(6)
 check("only the wobble", bool(said) and bool(find("^Wobble corrected$", 30)), str(said)); shot("15-wobble"); w = made("wobble"); x, y = shake(motion(wide)), shake(motion(w)); check("still shakes as before", y > .7 * x, f"{x:.2f} -> {y:.2f}"); check("best quality", about(w)["rate"] > 1.3 * about(OUT / "wide.mp4")["rate"], f"{about(OUT / 'wide.mp4')['rate']} -> {about(w)['rate']}"); look("wobble", wide, w)
@@ -172,10 +194,23 @@ real = sorted(Path("films").glob("Regular-18*")) if Path("films").exists() else 
 if real:
     street = OUT / "street.mp4"; run("ffmpeg", "-v", "error", "-y", "-i", str(real[0]), "-t", "8", "-an", "-c:v", "libx264", "-crf", "17", "-pix_fmt", "yuv420p", str(street)); put(street); share(street.name); find("^Advanced options$", 60); options("^Reset$", "^Don't cut$"); shell("input swipe 540 1700 540 700 300"); time.sleep(1); tap("^Done$"); tap("^Make it steady$")
     said = wait_done(7); check("a real film with nothing cut", bool(said), str(said))
-    if said: m = made("street-filled"); look("street", street, m); x, y = shake(motion(street)), shake(motion(m)); check("real: calm", y < .2 * x, f"shake {x:.2f} -> {y:.2f}, size {scale(street, m):.3f}, detail at the edges {rim(street):.2f} -> {rim(m):.2f}"); find("^Both$", 20); shot("16-street")
+    if said: m = made("street-filled"); look("street", street, m); x, y = shake(motion(street)), shake(motion(m)); check("real: calm", y < .2 * x, f"shake {x:.2f} -> {y:.2f}, size {scale(street, m):.3f}, detail at the edges {rim(street):.2f} -> {rim(m):.2f}"); find("^Share$", 20); shot("16-street"); compare("compare-street", street, m, (600, 450)); tap("^Close$")
 else: print("no real film here", flush=True)
 
 pale = OUT / "pale.mp4"; run("ffmpeg", "-v", "error", "-y", "-i", str(wide), "-vf", "eq=contrast=0.25", "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", "-c:a", "copy", str(pale)); put(pale); share(pale.name); find("^Advanced options$", 60); options("^Reset$", "^Don't cut$"); shell("input swipe 540 1700 540 700 300"); time.sleep(1); tap("^Done$"); n = len(re.findall(r"done in (\d+) ms", log())); tap("^Make it steady$")
 said = wait_done(n + 1); check("a pale film with nothing cut", bool(said), str(said)); m = made("pale-filled"); d = seam(pale, m); check("no line in the first picture", len(d) > 1 and min(d) > -5, str([round(x, 1) for x in d]))
+
+# ---------------------------------------------------------------- compare: a film in which every picture can be told from the next, also when it is calm
+clock = OUT / "clock.mp4"; run("ffmpeg", "-v", "error", "-y", "-i", str(wide), "-f", "lavfi", "-i", "color=white:s=80x300:r=30:d=8", "-filter_complex", "[0:v][1:v]overlay=x='200+t*130':y=210:shortest=0:eof_action=pass,trim=duration=6", "-c:v", "libx264", "-crf", "14", "-pix_fmt", "yuv420p", "-c:a", "copy", str(clock)); put(clock); share(clock.name); find("^Advanced options$", 60); options("^Reset$"); shell("input swipe 540 1700 540 700 300"); time.sleep(1); tap("^Done$"); n = len(re.findall(r"done in (\d+) ms", log())); tap("^Make it steady$")
+said = wait_done(n + 1); check("a film with a clock", bool(said), str(said)); m = made("clock-steady"); hit = compare("compare", clock, m, (600, 450))
+if hit:
+    tap("^One picture$"); time.sleep(1); l, t, r, b = boxes()["Video after"]; y = (t + b) // 2; check("one picture is larger", r - l > 1.1 * (hit[1][2] - hit[1][0]), f"{hit[1][2] - hit[1][0]} -> {r - l}")
+    shell(f"input swipe {(l + r) // 2} {y} {int(l + .7 * (r - l))} {y} 800"); time.sleep(1.5); seen = screen("compare-one"); (i, x), (j, z) = moment(seen, (l, t, r, b), clock, .05, .62), moment(seen, (l, t, r, b), m, .76, .95)
+    check("one picture: old left of the line, new right of it", x < 14 and z < 14, f"picture {i} (off by {x}) and {j} (off by {z})")
+    tap("^¼×$"); n = len(ticks()); tap("^Play$"); time.sleep(6); v = ticks(n); pace = (v[-1][1] - v[2][1]) / 1000 / (v[-1][0] - v[2][0]) if len(v) > 8 else 0; check("quarter speed", .2 < pace < .3, f"{pace:.2f} of the normal speed, apart by {[int(x[2]) for x in v]} ms")
+    shell(f"input tap {(l + r) // 2} {t + 60}"); time.sleep(2); tap("^1×$"); tap("^Side by side$"); tap("^Play$"); time.sleep(2); shell("input keyevent KEYCODE_HOME"); time.sleep(3); n = len(ticks()); time.sleep(2); check("silent when out of sight", len(ticks()) == n)
+    shell(f"am start -W -n {APP}/.MainActivity"); time.sleep(12); v = ticks(n); round_ = [b[1] < a[1] for a, b in zip(v, v[1:])]; check("goes on after coming back, again and again", len(v) > 15 and any(round_) and np.median([abs(x[2]) for x in v]) < 40, f"at {[int(x[1]) for x in v]}, apart by {[int(x[2]) for x in v]} ms"); shot("compare-again")
+    shell("input tap 600 450"); time.sleep(2); tap("^Close$"); check("back to the result", bool(find("^Share$", 20))); shot("compare-closed")
+
 check("no crash", APP not in adb("logcat", "-d", "-b", "crash")); check("never stuck", f"ANR in {APP}" not in adb("logcat", "-d"))
 print("FAILED: " + ", ".join(failed) if failed else "ALL GOOD"); sys.exit(bool(failed))
