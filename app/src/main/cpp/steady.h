@@ -52,6 +52,8 @@ public:
     int frames() const { return (int)time_.size(); }
     const std::vector<Vec>& turns() const { return turn_; }
     bool found(int i) const { return pairs_[i].ok; }
+    Vec shift(int i) const { return shift_[i]; }
+    double trust(int i) const { return trust_[i]; }
 
 private:
     struct Pair { uint32_t first = 0, count = 0; double zoom = 0; bool ok = false; };

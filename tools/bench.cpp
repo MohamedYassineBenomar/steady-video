@@ -25,6 +25,13 @@ int main(int, char** a) {
     const auto& turns = study.turns();
     for (size_t i = 0; i < turns.size(); i++) printf("%s[%.7f,%.7f,%.7f]", i ? "," : "", turns[i].x, turns[i].y, turns[i].z);
     printf("]}\n");
+    if (FILE* csv = a[9] ? fopen(a[9], "w") : nullptr) {
+        for (int i = 0; i < study.frames(); i++) {
+            const steady::Vec c = study.shift(i), t = i < (int)turns.size() ? turns[i] : steady::Vec{};
+            fprintf(csv, "%d,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.3f,%d\n", i, t.x, t.y, t.z, c.x, c.y, c.z, study.trust(i), i < (int)turns.size() && study.found(i));
+        }
+        fclose(csv);
+    }
     std::vector<float> mesh(33 * 33 * 2);
     for (int i = 0; i < study.frames(); i++) { study.mesh(i, 32, 32, mesh.data()); fwrite(mesh.data(), 4, mesh.size(), out); }
     return 0;

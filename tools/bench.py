@@ -24,7 +24,7 @@ def steady(film, crop, fps=FPS):
             H, W = p.shape[:2]; k = 640 / max(W, H); w, h = (int(W * k) // 4 * 4, int(round(H * k / 2)) * 2)
             f.write(cv2.resize(cv2.cvtColor(p, cv2.COLOR_BGR2GRAY), (w, h), interpolation=cv2.INTER_AREA).tobytes()); n += 1
     (OUT / "times.txt").write_text("\n".join(str(i / fps) for i in range(n)))
-    said = subprocess.run([OUT / "bench", raw, str(w), str(h), str(W), str(H), str(crop), OUT / "times.txt", OUT / "out.mesh"], check=True, capture_output=True, text=True).stdout
+    said = subprocess.run([OUT / "bench", raw, str(w), str(h), str(W), str(H), str(crop), OUT / "times.txt", OUT / "out.mesh", OUT / f"{Path(film).stem}-{int(crop * 100):02d}.csv"], check=True, capture_output=True, text=True).stdout
     raw.unlink()
     return json.loads(said), np.fromfile(OUT / "out.mesh", np.float32).reshape(n, 33, 33, 2)
 

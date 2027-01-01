@@ -12,7 +12,7 @@ jobs:
       - run: sudo apt-get update -q > /dev/null && sudo apt-get install -yq ffmpeg > /dev/null && pip install -q "opencv-python-headless<5" numpy
       - run: python3 tools/bench.py bench-out
       - if: always()
-        run: mkdir -p show && cp bench-out/*.jpg show/ || true
+        run: mkdir -p show && cp bench-out/*.jpg bench-out/*.csv show/ || true
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: show-made-up, path: show, retention-days: 5 }
@@ -29,7 +29,7 @@ jobs:
       - run: sudo apt-get update -q > /dev/null && sudo apt-get install -yq ffmpeg > /dev/null && pip install -q "opencv-python-headless<5" numpy && ls -l films
       - run: python3 tools/bench.py bench-out films/* --real-only
       - if: always()
-        run: mkdir -p show && cp bench-out/*.jpg show/ || true
+        run: mkdir -p show && cp bench-out/*.jpg bench-out/*.csv show/ || true
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: show-real, path: show, retention-days: 5 }
