@@ -61,8 +61,10 @@ def wait_done(times, wait=420):
     while time.time() < end:
         l = log()
         if len(re.findall(r"done in (\d+) ms", l)) >= times: return re.findall(r"done in .*", l)[-1]
-        if "failed" in l: return None
+        if len(re.findall("failed", l)) > wait_done.failed: wait_done.failed += 1; return None
         time.sleep(1)
+
+wait_done.failed = 0
 
 def judge(name, source, wanted, limit=.3):
     """The film the app made, against the one it was made from."""
@@ -82,11 +84,12 @@ def judge(name, source, wanted, limit=.3):
     check(name + ": calm", y < limit * x, f"shake {x:.2f} -> {y:.2f} ({100 * (1 - y / x):.0f} % less)")
 
 # ---------------------------------------------------------------- the test films
-raw = OUT / "shaky.mp4"; wide, tall, broken = OUT / "holiday.mp4", OUT / "upright.mp4", OUT / "broken.mp4"
+raw = OUT / "shaky.mp4"; wide, tall, broken, full = OUT / "holiday.mp4", OUT / "upright.mp4", OUT / "broken.mp4", OUT / "fullhd.mp4"
 tone = ["-f", "lavfi", "-i", "sine=frequency=440:duration=6"]
 run("ffmpeg", "-v", "error", "-y", "-i", str(raw), *tone, "-c:v", "copy", "-c:a", "aac", "-shortest", str(wide))
 run("ffmpeg", "-v", "error", "-y", "-i", str(raw), *tone, "-c:v", "libx265", "-x265-params", "log-level=error", "-crf", "20", "-tag:v", "hvc1", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(OUT / "t.mp4"))
 run("ffmpeg", "-v", "error", "-y", "-display_rotation", "90", "-i", str(OUT / "t.mp4"), "-c", "copy", str(tall)); (OUT / "t.mp4").unlink()
+run("ffmpeg", "-v", "error", "-y", "-i", str(OUT / "hd.mp4"), *tone, "-c:v", "copy", "-c:a", "aac", "-shortest", str(full))
 run("ffmpeg", "-v", "error", "-y", "-i", str(raw), "-t", "0.1", "-c:v", "libx264", str(broken))
 
 for _ in range(6):
@@ -95,11 +98,12 @@ for _ in range(6):
     time.sleep(15)
 else: sys.exit("the app could not be installed: " + r.stdout + r.stderr)
 API = int(shell("getprop ro.build.version.sdk"))
-shell("settings put system screen_off_timeout 1800000; logcat -G 8M; logcat -c; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+shell("settings put global hide_error_dialogs 1; am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS; settings put system screen_off_timeout 1800000; logcat -G 8M; logcat -c; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
 put(wide)
 
 # ---------------------------------------------------------------- the way most people go
-shell(f"am start -W -n {APP}/.MainActivity"); check("start", bool(find("^Choose a video$", 90))); shot("1-start")
+shell(f"am start -W -n {APP}/.MainActivity"); started = bool(find("^Choose a video$", 90)); check("start", started); shot("1-start")
+if not started: sys.exit("the app is not on the screen")
 if API >= 33: tap("^Choose a video$"); time.sleep(4); shot("2-picker")
 if API >= 33 and tap(r"(?i)^(video|media|photo).*(taken|20\d\d)|holiday", 40):
     for _ in range(3):
@@ -127,6 +131,9 @@ tap("^Other strength$"); tap("^Strong$"); before = len(films()); tap("^Make it s
 # ---------------------------------------------------------------- cancel, and a film that is too short
 share(wide.name); tap("^Make it steady$", 60); time.sleep(1.5); before = len(films()); tap("^Cancel$", 20)
 check("cancel", bool(find("^Make it steady$", 40)) and len(films()) <= before and "pending" not in " ".join(shell(f"ls -a '{ALBUM}'").split()), shell(f"ls -a '{ALBUM}'").replace("\n", " "))
-put(broken); share(broken.name); tap("^Make it steady$", 60); check("too short", bool(find("too short", 60))); shot("9-short")
-check("no crash", APP not in adb("logcat", "-d", "-b", "crash"))
+put(broken); share(broken.name); tap("^Make it steady$", 60); check("too short", bool(find("too short", 60))); wait_done.failed += 1; shot("9-short")
+
+# ---------------------------------------------------------------- the size most phones film in
+put(full); share(full.name); tap("^Make it steady$", 60); said = wait_done(4); check("Full HD", bool(said), str(said)); judge("full", full, "fullhd")
+check("no crash", APP not in adb("logcat", "-d", "-b", "crash")); check("never stuck", f"ANR in {APP}" not in adb("logcat", "-d"))
 print("FAILED: " + ", ".join(failed) if failed else "ALL GOOD"); sys.exit(bool(failed))

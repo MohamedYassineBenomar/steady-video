@@ -132,7 +132,7 @@ def real(path):
     v = shake(motion(vid)); slices(name, short, OUT / f"{name}-14.mp4", vid); sheet(name, short, OUT / f"{name}-14.mp4")
     check(name, best < (.8 if name.startswith("QuickRotation") else .5) * a, text + f" | FFmpeg vidstab, zoom 16 %: {v:.2f} ({100*(1-v/a):.0f} %) | readout {said['readout']*1000:.1f} ms, lens {said['lens']:.2f}, followed {100*said['followed']:.0f} %")
 
-if "--film" in sys.argv: film("shaky", scene(), seconds=6, grain=2); sys.exit()
+if "--film" in sys.argv: world = scene(); film("shaky", world, seconds=6, grain=2); film("hd", world, seconds=3, W=1920, H=1080, grain=2); sys.exit()
 build()
 if "--real-only" not in sys.argv: made_up()
 for f in sys.argv[2:]:
