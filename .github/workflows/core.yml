@@ -17,6 +17,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with: { name: show-made-up, path: show, retention-days: 5 }
   real:
+    if: github.ref_name != 'core'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
