@@ -2,7 +2,7 @@ name: Build
 on:
   push:
     branches: [main, try]
-    paths-ignore: ["**.md", "tools/bench*", "tools/publish.sh", "tools/sign_apk.py", ".github/workflows/core.yml"]
+    paths-ignore: ["**.md", "tools/bench*", "tools/publish.sh", "tools/sign_apk.py", ".github/workflows/core.yml", ".github/workflows/release.yml"]
   workflow_dispatch:
     inputs: { apis: { description: "Android versions to test", default: "[29, 34, 36]" } }
 concurrency: { group: "build-${{ github.ref }}", cancel-in-progress: true }

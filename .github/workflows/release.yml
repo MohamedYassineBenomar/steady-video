@@ -6,11 +6,14 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
     steps:
       - name: The published file is signed and installs
         run: |
           curl -fsSL -o app.apk "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/Steady-Video.apk"
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          before=$(gh release list --limit 2 --json tagName -q '.[1].tagName // empty')
+          if [ -n "$before" ]; then gh release download "$before" -p Steady-Video.apk -O before.apk; "$tools/aapt2" dump badging before.apk | grep ^package; fi
           "$tools/apksigner" verify --verbose --print-certs app.apk
           "$tools/zipalign" -c -P 16 -v 4 app.apk | tail -1
           "$tools/aapt2" dump badging app.apk | grep -E "^package|sdkVersion|targetSdk|native-code"
@@ -23,6 +26,8 @@ jobs:
           target: google_apis
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: |
-            adb install app.apk
+            if [ -f before.apk ]; then adb install before.apk; fi
+            adb install -r app.apk
+            adb shell dumpsys package app.steadyvideo | grep versionName
             adb shell am start -W -n app.steadyvideo/.MainActivity
             sleep 8; adb shell pidof app.steadyvideo
