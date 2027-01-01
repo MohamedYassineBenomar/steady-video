@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22)
+project(steady CXX)
+set(CMAKE_CXX_STANDARD 17)
+add_library(steady SHARED steady.cpp jni.cpp)
+target_compile_options(steady PRIVATE -O3 -ffast-math -Wall -Wextra -fvisibility=hidden)

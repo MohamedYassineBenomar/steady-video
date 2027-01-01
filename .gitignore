@@ -1,0 +1,9 @@
+.gradle/
+.cxx/
+build/
+local.properties
+*.apk
+*.pem
+e2e-out/
+bench-out/
+__pycache__/
