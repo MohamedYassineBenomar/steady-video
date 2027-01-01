@@ -63,8 +63,8 @@ class Film(private val context: Context, val uri: Uri) {
         return null
     }
 
-    /** Shows every picture in turn in [texture] of the calling thread's GL context. */
-    fun play(texture: Int, look: (micros: Long, matrix: FloatArray) -> Unit) {
+    /** Shows every picture in turn in [texture] of the calling thread's GL context, until [look] says no. */
+    fun play(texture: Int, look: (micros: Long, matrix: FloatArray) -> Boolean) {
         val (source, format) = open("video/")!!
         val ear = HandlerThread("pictures").apply { start() }
         val arrived = Semaphore(0)
@@ -100,7 +100,7 @@ class Film(private val context: Context, val uri: Uri) {
                     if (!arrived.tryAcquire(10, TimeUnit.SECONDS)) throw Trouble("The phone's video reader stopped answering. Try again.")
                     pictures.updateTexImage()
                     pictures.getTransformMatrix(matrix)
-                    look(info.presentationTimeUs, matrix)
+                    if (!look(info.presentationTimeUs, matrix)) break
                 }
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
             }

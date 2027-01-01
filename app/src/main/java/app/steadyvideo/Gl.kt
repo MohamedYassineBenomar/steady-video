@@ -80,6 +80,8 @@ class Gl(window: Surface?) : AutoCloseable {
     // ------------------------------------------------ the new film
 
     private val sharp by lazy { program(BENT, SHARP, PLAIN) }
+    private val filled by lazy { program(BENT, FILL) }
+    private val shown by lazy { program(FULL, SHOW) }
     private val places: FloatBuffer by lazy {
         floats((N + 1) * (N + 1) * 2).apply { for (r in 0..N) for (c in 0..N) { put(2f * c / N - 1); put(1 - 2f * r / N) }; position(0) }
     }
@@ -90,18 +92,73 @@ class Gl(window: Surface?) : AutoCloseable {
         }
     }
 
-    /** Draws the current picture bent by [mesh] and hands it to the encoder. */
-    fun draw(matrix: FloatArray, mesh: FloatBuffer, w: Int, h: Int, micros: Long) {
+    private fun bend(program: Int, matrix: FloatArray, mesh: FloatBuffer, past: FloatBuffer?, w: Int, h: Int) {
         glViewport(0, 0, w, h)
-        glUseProgram(sharp)
-        glUniformMatrix4fv(glGetUniformLocation(sharp, "film"), 1, false, matrix, 0)
-        val place = glGetAttribLocation(sharp, "place"); val from = glGetAttribLocation(sharp, "from")
-        glEnableVertexAttribArray(place); glEnableVertexAttribArray(from)
-        glVertexAttribPointer(place, 2, GL_FLOAT, false, 0, places); glVertexAttribPointer(from, 2, GL_FLOAT, false, 0, mesh)
-        glDrawElements(GL_TRIANGLES, N * N * 6, GL_UNSIGNED_SHORT, corners)
+        glUseProgram(program)
+        glUniformMatrix4fv(glGetUniformLocation(program, "film"), 1, false, matrix, 0)
+        glEnableVertexAttribArray(0); glEnableVertexAttribArray(1)
+        glVertexAttribPointer(0, 2, GL_FLOAT, false, 0, places); glVertexAttribPointer(1, 2, GL_FLOAT, false, 0, mesh)
+        if (past != null) { glEnableVertexAttribArray(2); glVertexAttribPointer(2, 2, GL_FLOAT, false, 0, past) }
+    }
+
+    private fun show(micros: Long) {
         glGetError().let { check(it == GL_NO_ERROR) { "GL error $it" } }
         EGLExt.eglPresentationTimeANDROID(display, surface, micros * 1000)
         check(EGL14.eglSwapBuffers(display, surface)) { "the encoder took no picture: ${EGL14.eglGetError()}" }
+    }
+
+    /** Draws the current picture bent by [mesh] and hands it to the encoder. */
+    fun draw(matrix: FloatArray, mesh: FloatBuffer, w: Int, h: Int, micros: Long, extra: Float) {
+        bend(sharp, matrix, mesh, null, w, h)
+        glUniform1f(glGetUniformLocation(sharp, "extra"), extra)
+        glDrawElements(GL_TRIANGLES, N * N * 6, GL_UNSIGNED_SHORT, corners)
+        show(micros)
+    }
+
+    // ------------------------------------------------ the new film with nothing cut
+
+    /** The new picture before this one, and room for the next. What it shows at its edges is not lost. */
+    private var canvas = intArrayOf()
+    private var desk = intArrayOf()
+    private var last = 0
+
+    /**
+     * Lays the current picture over the last new one, or with [under] beneath it: what the current one does not show
+     * stays as it was seen at another moment. What nobody has seen yet is a soft mirror image of the edge.
+     */
+    fun blend(matrix: FloatArray, mesh: FloatBuffer, past: FloatBuffer, w: Int, h: Int, under: Boolean) {
+        glActiveTexture(GL_TEXTURE1)
+        if (canvas.isEmpty()) {
+            canvas = IntArray(2); desk = IntArray(2); glGenTextures(2, canvas, 0); glGenFramebuffers(2, desk, 0)
+            for (i in 0..1) {
+                glBindTexture(GL_TEXTURE_2D, canvas[i]); glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, w, h)
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+                glBindFramebuffer(GL_FRAMEBUFFER, desk[i]); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, canvas[i], 0)
+                check(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) { "no room to fill the edges" }
+                glClearColor(0f, 0f, 0f, 0f); glClear(GL_COLOR_BUFFER_BIT)
+            }
+        }
+        glBindTexture(GL_TEXTURE_2D, canvas[last])
+        glActiveTexture(GL_TEXTURE0)                          // where the film's pictures arrive
+        last = 1 - last
+        glBindFramebuffer(GL_FRAMEBUFFER, desk[last])
+        bend(filled, matrix, mesh, past, w, h)
+        glUniform1i(glGetUniformLocation(filled, "canvas"), 1)
+        glUniform1f(glGetUniformLocation(filled, "under"), if (under) 1f else 0f)
+        glDrawElements(GL_TRIANGLES, N * N * 6, GL_UNSIGNED_SHORT, corners)
+        glBindFramebuffer(GL_FRAMEBUFFER, 0)
+    }
+
+    /** Hands what [blend] made to the encoder. */
+    fun drawBlended(w: Int, h: Int, micros: Long, extra: Float) {
+        glViewport(0, 0, w, h)
+        glUseProgram(shown)
+        glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, canvas[last]); glActiveTexture(GL_TEXTURE0)
+        glUniform1i(glGetUniformLocation(shown, "canvas"), 1)
+        glUniform1f(glGetUniformLocation(shown, "extra"), extra)
+        glDrawArrays(GL_TRIANGLES, 0, 3)
+        show(micros)
     }
 
     override fun close() {
@@ -122,19 +179,58 @@ class Gl(window: Surface?) : AutoCloseable {
             void main() { vec2 p = vec2((gl_FragCoord.x - .5) * 4. + .5, gl_FragCoord.y);
                 color = vec4(area(p), area(p + vec2(1., 0.)), area(p + vec2(2., 0.)), area(p + vec2(3., 0.))); }"""
         const val BENT = """#version 300 es
-            in vec2 place; in vec2 from; uniform mat4 film; out vec2 at;
-            void main() { gl_Position = vec4(place, 0., 1.); at = (film * vec4(from.x, 1. - from.y, 0., 1.)).xy; }"""
+            layout(location = 0) in vec2 place; layout(location = 1) in vec2 from; layout(location = 2) in vec2 past;
+            uniform mat4 film; out vec2 at; out vec2 spot; out vec2 old;
+            void main() { gl_Position = vec4(place, 0., 1.); at = (film * vec4(from.x, 1. - from.y, 0., 1.)).xy; spot = from; old = vec2(past.x, 1. - past.y); }"""
         /** Catmull-Rom over 4x4 pixels in nine reads: enlarging a little does not blur. */
-        const val SHARP = HEAD + """
-            in vec2 at; out vec4 color;
-            void main() {
-                vec2 size = vec2(textureSize(picture, 0)), p = at * size, c = floor(p - .5) + .5, f = p - c;
+        private fun cubic(name: String, kind: String, texture: String) = """
+            vec4 $name(vec2 at) {
+                vec2 size = vec2(textureSize($texture, 0)), p = at * size, c = floor(p - .5) + .5, f = p - c;
                 vec2 w0 = f * (-.5 + f * (1. - .5 * f)), w1 = 1. + f * f * (-2.5 + 1.5 * f), w2 = f * (.5 + f * (2. - 1.5 * f)), w3 = f * f * (-.5 + .5 * f);
                 vec2 w = w1 + w2, a = (c - 1.) / size, b = (c + w2 / w) / size, d = (c + 2.) / size;
-                vec3 sum = (texture(picture, vec2(a.x, a.y)).rgb * w0.x + texture(picture, vec2(b.x, a.y)).rgb * w.x + texture(picture, vec2(d.x, a.y)).rgb * w3.x) * w0.y
-                    + (texture(picture, vec2(a.x, b.y)).rgb * w0.x + texture(picture, vec2(b.x, b.y)).rgb * w.x + texture(picture, vec2(d.x, b.y)).rgb * w3.x) * w.y
-                    + (texture(picture, vec2(a.x, d.y)).rgb * w0.x + texture(picture, vec2(b.x, d.y)).rgb * w.x + texture(picture, vec2(d.x, d.y)).rgb * w3.x) * w3.y;
-                color = vec4(clamp(sum, 0., 1.), 1.);
+                vec4 sum = (texture($texture, vec2(a.x, a.y)) * w0.x + texture($texture, vec2(b.x, a.y)) * w.x + texture($texture, vec2(d.x, a.y)) * w3.x) * w0.y
+                    + (texture($texture, vec2(a.x, b.y)) * w0.x + texture($texture, vec2(b.x, b.y)) * w.x + texture($texture, vec2(d.x, b.y)) * w3.x) * w.y
+                    + (texture($texture, vec2(a.x, d.y)) * w0.x + texture($texture, vec2(b.x, d.y)) * w.x + texture($texture, vec2(d.x, d.y)) * w3.x) * w3.y;
+                $kind
+            }"""
+        const val CRISP = """
+            uniform float extra;
+            vec3 crisp(vec3 c, vec3 a, vec3 b, vec3 d, vec3 e) { return clamp(c + extra * (c - (a + b + d + e) * .25), 0., 1.); }"""
+        val SHARP = HEAD + cubic("film4", "return clamp(sum, 0., 1.);", "picture") + CRISP + """
+            in vec2 at; out vec4 color;
+            void main() {
+                vec3 c = film4(at).rgb;
+                if (extra > 0.) { vec2 s = 1.2 / vec2(textureSize(picture, 0)); c = crisp(c, texture(picture, at + s).rgb, texture(picture, at - s).rgb, texture(picture, at + vec2(s.x, -s.y)).rgb, texture(picture, at - vec2(s.x, -s.y)).rgb); }
+                color = vec4(c, 1.);
+            }"""
+        /** See blend(). The fourth value of a pixel says how truly it was seen: 1 filmed, 0 made up. */
+        val FILL = HEAD + "uniform highp sampler2D canvas; uniform mat4 film; uniform float under;\n" + cubic("film4", "return clamp(sum, 0., 1.);", "picture") +
+            cubic("canvas4", """ivec2 i = ivec2(c - .5), top = ivec2(size) - 1;   // the same picture is read again and again: no overshooting
+                vec4 k = texelFetch(canvas, clamp(i, ivec2(0), top), 0), l = texelFetch(canvas, clamp(i + ivec2(1, 0), ivec2(0), top), 0), m = texelFetch(canvas, clamp(i + ivec2(0, 1), ivec2(0), top), 0), n = texelFetch(canvas, clamp(i + 1, ivec2(0), top), 0);
+                return clamp(sum, min(min(k, l), min(m, n)), max(max(k, l), max(m, n)));""", "canvas") + """
+            in vec2 spot; in vec2 old; out vec4 color;
+            vec2 there(vec2 p) { return (film * vec4(p.x, 1. - p.y, 0., 1.)).xy; }
+            void main() {
+                vec2 size = vec2(textureSize(canvas, 0)), d = min(spot, 1. - spot) * size / (.02 * min(size.x, size.y));
+                float seen = smoothstep(0., 1., min(d.x, d.y));
+                vec3 now = film4(there(clamp(spot, 0., 1.))).rgb;
+                vec3 made = now;
+                if (seen < 1.) {
+                    vec2 mirror = 1. - abs(1. - abs(clamp(spot, -.9, 1.9)));
+                    made = vec3(0.);
+                    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) made += texture(picture, there(clamp(mirror + vec2(x, y) * .006, 0., 1.))).rgb;
+                    made /= 25.;
+                }
+                vec4 was = canvas4(old);
+                was.a *= .99 * step(0., min(min(old.x, old.y), min(1. - old.x, 1. - old.y)));
+                vec3 c = under > .5 ? mix(mix(made, now, seen), was.rgb, was.a) : mix(mix(made, was.rgb, was.a), now, seen);
+                color = vec4(c, max(seen, was.a));
+            }"""
+        const val SHOW = "#version 300 es\nprecision highp float; uniform highp sampler2D canvas; out vec4 color;" + CRISP + """
+            void main() {
+                vec2 s = 1. / vec2(textureSize(canvas, 0)), at = gl_FragCoord.xy * s; vec3 c = texture(canvas, at).rgb;
+                if (extra > 0.) { s *= 1.2; c = crisp(c, texture(canvas, at + s).rgb, texture(canvas, at - s).rgb, texture(canvas, at + vec2(s.x, -s.y)).rgb, texture(canvas, at - vec2(s.x, -s.y)).rgb); }
+                color = vec4(c, 1.);
             }"""
         const val PLAIN = HEAD + "in vec2 at; out vec4 color; void main() { color = vec4(texture(picture, at).rgb, 1.); }"
     }

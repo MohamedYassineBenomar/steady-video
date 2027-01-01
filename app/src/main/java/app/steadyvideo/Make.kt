@@ -38,6 +38,7 @@ fun study(film: Film, stopped: () -> Boolean, progress: (Float) -> Unit): Study 
                 gl.small(matrix, w, h, grey)
                 core.execute { study.add(grey, w, h, micros); free.add(grey) }
                 if (film.micros > 0) progress((micros.toFloat() / film.micros).coerceIn(0f, 1f))
+                true
             }
         }
         core.shutdown()
@@ -51,17 +52,37 @@ fun study(film: Film, stopped: () -> Boolean, progress: (Float) -> Unit): Study 
 }
 
 /** Second half: draws every picture as the calm camera would have filmed it. Gives back whether the sound came along. */
-fun build(film: Film, study: Study, target: FileDescriptor, stopped: () -> Boolean, progress: (Float) -> Unit): Boolean {
-    val writer = Writer(film, study.times.size * 1e6 / max(1, study.times.last() - study.times.first()), target)
+fun build(film: Film, study: Study, wish: Wish, target: FileDescriptor, stopped: () -> Boolean, progress: (Float) -> Unit): Boolean {
+    val writer = Writer(film, study.times.size * 1e6 / max(1, study.times.last() - study.times.first()), if (wish.best) 1.8 else 1.0, target)
     try {
         val mesh = floats((Study.MESH + 1) * (Study.MESH + 1) * 2)
+        val past = floats((Study.MESH + 1) * (Study.MESH + 1) * 2)
+        val extra = if (wish.sharper) .6f else 0f
+        val w = writer.width; val h = writer.height
         Gl(writer.surface).use { gl ->
+            if (wish.fill) {                                 // the first picture has no past: its edges come from what follows
+                val opening = study.opening()
+                study.past(0, past)
+                var at = 0
+                film.play(gl.picture) { _, matrix ->
+                    if (stopped()) throw Stopped()
+                    study.mesh(at, 0, mesh)
+                    gl.blend(matrix, mesh, past, w, h, under = true)
+                    ++at < opening
+                }
+            }
             film.play(gl.picture) { micros, matrix ->
                 if (stopped()) throw Stopped()
                 writer.check()
-                study.mesh(micros, mesh)
-                gl.draw(matrix, mesh, writer.width, writer.height, micros)
+                val frame = study.frame(micros)
+                study.mesh(frame, frame, mesh)
+                if (wish.fill) {
+                    study.past(frame, past)
+                    gl.blend(matrix, mesh, past, w, h, under = false)
+                    gl.drawBlended(w, h, micros, extra)
+                } else gl.draw(matrix, mesh, w, h, micros, extra)
                 if (film.micros > 0) progress((micros.toFloat() / film.micros).coerceIn(0f, 1f))
+                true
             }
             writer.finish()
         }
@@ -70,7 +91,7 @@ fun build(film: Film, study: Study, target: FileDescriptor, stopped: () -> Boole
 }
 
 /** Encodes what is drawn on [surface] and writes it with the film's own sound into an MP4 file. */
-private class Writer(film: Film, rate: Double, target: FileDescriptor) : MediaCodec.Callback(), AutoCloseable {
+private class Writer(film: Film, rate: Double, quality: Double, target: FileDescriptor) : MediaCodec.Callback(), AutoCloseable {
     var width = 0; private set
     var height = 0; private set
     var sounds = true; private set
@@ -106,7 +127,7 @@ private class Writer(film: Film, rate: Double, target: FileDescriptor) : MediaCo
             for (attempt in 0..1) {
                 val format = MediaFormat.createVideoFormat(kind, w, h).apply {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                    setInteger(MediaFormat.KEY_BIT_RATE, size.bitrateRange.clamp(max(least, own).coerceAtMost(200e6).toInt()))
+                    setInteger(MediaFormat.KEY_BIT_RATE, size.bitrateRange.clamp((max(least, own) * quality).coerceAtMost(200e6).toInt()))
                     setInteger(MediaFormat.KEY_FRAME_RATE, rate.roundToInt().coerceIn(1, 240))
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
                     setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)

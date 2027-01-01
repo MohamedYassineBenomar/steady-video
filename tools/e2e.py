@@ -71,7 +71,7 @@ def judge(name, source, wanted, limit=.3):
     found = films(); made = OUT / f"{name}.mp4"
     if found: adb("pull", f"{ALBUM}/{found[0]}", str(made))
     if not made.exists(): return check(name, False, f"no film: {found}")
-    check(name + ": its name", bool(re.fullmatch(wanted + r"-steady\.mp4", found[0])), found[0])
+    check(name + ": its name", bool(re.fullmatch(wanted + r"-steady( \(\d+\))?\.mp4", found[0])), found[0])
     a, b = about(source), about(made); was, now = a.pop("sound"), b.pop("sound"); x, y = shake(motion(source)), shake(motion(made))
     check(name + ": same film", b["size"] == a["size"] and abs(b["frames"] - a["frames"]) <= 1 and a["turn"] == b["turn"] and abs(a["seconds"] - b["seconds"]) < .15, f"{a} -> {b}")
     check(name + ": same sound", now and was.endswith(now) and len(now) > .97 * len(was), f"{len(was)} -> {len(now or '')} bytes")  # the inaudible start may be missing
@@ -126,7 +126,7 @@ check("says that it is ready", "Your steady video is ready" in shell("dumpsys no
 shell(f"am start -W -n {APP}/.MainActivity"); check("still there", bool(find(r"\d+% less shaking", 30))); time.sleep(2); shot("8-upright"); judge("tall", tall, "upright")
 
 # ---------------------------------------------------------------- another strength uses what is known already
-tap("^Other strength$"); tap("^Strong$"); before = len(films()); tap("^Make it steady$"); said = wait_done(3); check("another strength", bool(said) and len(films()) == before + 1, f"{said} {films()}")
+tap("^Change$"); tap("^Strong$"); before = len(films()); tap("^Make it steady$"); said = wait_done(3); check("another strength", bool(said) and len(films()) == before + 1, f"{said} {films()}")
 
 # ---------------------------------------------------------------- cancel, and a film that is too short
 share(wide.name); tap("^Make it steady$", 60); time.sleep(1.5); before = len(films()); tap("^Cancel$", 20)
@@ -135,5 +135,44 @@ put(broken); share(broken.name); tap("^Make it steady$", 60); check("too short",
 
 # ---------------------------------------------------------------- the size most phones film in
 put(full); share(full.name); tap("^Make it steady$", 60); said = wait_done(4); check("Full HD", bool(said), str(said)); judge("full", full, "fullhd")
+
+# ---------------------------------------------------------------- the advanced options
+def scale(source, made):
+    """How much larger things are in the new film."""
+    out = []
+    for a, b in list(zip(frames(source), frames(made)))[5::20]:
+        a, b = (cv2.cvtColor(cv2.resize(x, (640, 360)), cv2.COLOR_BGR2GRAY) for x in (a, b)); p = cv2.goodFeaturesToTrack(a, 400, .005, 12); q, st, _ = cv2.calcOpticalFlowPyrLK(a, b, p, None, winSize=(31, 31), maxLevel=5)
+        m, _ = cv2.estimateAffinePartial2D(p[st[:, 0] == 1], q[st[:, 0] == 1], ransacReprojThreshold=2)
+        if m is not None: out.append(np.hypot(m[0, 0], m[1, 0]))
+    return float(np.median(out))
+def rim(path):
+    """How much detail the outer 3 % show, against the middle: black, smeared or blurred edges have none."""
+    out = []
+    for f in list(frames(path))[::10]:
+        g = np.abs(cv2.Laplacian(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), cv2.CV_32F)); h, w = g.shape; e = int(h * .03); out.append(np.concatenate([g[2:e].ravel(), g[-e:-2].ravel(), g[:, 2:e].ravel(), g[:, -e:-2].ravel()]).mean() / g[h // 4:-h // 4, w // 4:-w // 4].mean())
+    return float(np.mean(out))
+def look(name, source, made):
+    """Six moments before and after, to look at."""
+    a, b = list(frames(source)), list(frames(made)); k = np.linspace(0, min(len(a), len(b)) - 1, 6).astype(int)
+    cv2.imwrite(str(OUT / f"look-{name}.jpg"), np.concatenate([np.concatenate([cv2.resize(x[i], (800, 800 * x[i].shape[0] // x[i].shape[1])) for x in (a, b)], 1) for i in k]), [1, 90])
+def options(*taps):
+    tap("^Advanced options$"); time.sleep(1.5)
+    for t in taps: tap(t); time.sleep(.7)
+def made(name): path = OUT / f"{name}.mp4"; adb("pull", f"{ALBUM}/{films()[0]}", str(path)); return path
+
+share(wide.name); find("^Advanced options$", 60); options("^Back to normal$", "^Don't cut$"); shot("10-options"); shell("input swipe 540 1700 540 700 300"); time.sleep(1); shot("11-options-below"); tap("^Done$"); check("says that nothing is cut", bool(find("Nothing is cut", 10)))
+tap("^Make it steady$"); said = wait_done(5); check("nothing cut", bool(said), str(said)); find("^Both$", 20); shot("12-filled"); judge("filled", wide, "holiday"); f = OUT / "filled.mp4"
+if f.exists(): look("filled", wide, f); z, r, r0 = scale(wide, f), rim(f), rim(wide); check("filled: same size, edges with detail", abs(z - 1) < .01 and r > .6 * r0, f"things are {z:.3f} times as large (cut: {scale(wide, OUT / 'wide.mp4'):.3f}), detail at the edges {r0:.2f} -> {r:.2f}")
+tap("^Both$"); time.sleep(4); shot("13-both"); check("both at once", bool(find("^Before$", 10)))
+
+tap("^Change$"); options("^Back to normal$", "^Only wobble$"); shell("input swipe 540 1700 540 700 300"); time.sleep(1); tap("^Sharper picture$"); tap("^Best quality$"); shot("14-options-wobble"); tap("^Done$"); tap("^Make it steady$"); said = wait_done(6)
+check("only the wobble", bool(said) and bool(find("^Wobble corrected$", 30)), str(said)); shot("15-wobble"); w = made("wobble"); x, y = shake(motion(wide)), shake(motion(w)); check("still shakes as before", y > .7 * x, f"{x:.2f} -> {y:.2f}"); check("best quality", about(w)["rate"] > 1.3 * about(OUT / "wide.mp4")["rate"], f"{about(OUT / 'wide.mp4')['rate']} -> {about(w)['rate']}"); look("wobble", wide, w)
+
+real = sorted(Path("films").glob("Regular-18*")) if Path("films").exists() else []
+if real:
+    street = OUT / "street.mp4"; run("ffmpeg", "-v", "error", "-y", "-i", str(real[0]), "-t", "8", "-an", "-c:v", "libx264", "-crf", "17", "-pix_fmt", "yuv420p", str(street)); put(street); share(street.name); find("^Advanced options$", 60); options("^Back to normal$", "^Don't cut$"); shell("input swipe 540 1700 540 700 300"); time.sleep(1); tap("^Done$"); tap("^Make it steady$")
+    said = wait_done(7); check("a real film with nothing cut", bool(said), str(said))
+    if said: m = made("street-filled"); look("street", street, m); x, y = shake(motion(street)), shake(motion(m)); check("real: calm", y < .2 * x, f"shake {x:.2f} -> {y:.2f}, size {scale(street, m):.3f}, detail at the edges {rim(street):.2f} -> {rim(m):.2f}"); find("^Both$", 20); shot("16-street")
+else: print("no real film here", flush=True)
 check("no crash", APP not in adb("logcat", "-d", "-b", "crash")); check("never stuck", f"ANR in {APP}" not in adb("logcat", "-d"))
 print("FAILED: " + ", ".join(failed) if failed else "ALL GOOD"); sys.exit(bool(failed))
