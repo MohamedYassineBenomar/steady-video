@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests the core on a computer: films with a known camera path, and real shaky films. bench.py out-folder [films...]"""
+"""Tests the core on a computer: films with a known camera path, and real shaky films. bench.py out-folder [films...] [--real-only]"""
 import json, subprocess, sys, time
 from pathlib import Path
 import cv2, numpy as np
