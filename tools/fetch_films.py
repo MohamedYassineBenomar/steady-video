@@ -28,7 +28,7 @@ class Remote(io.RawIOBase):
 
 def some(kind, count):
     z = zipfile.ZipFile(io.BufferedReader(Remote(f"http://liushuaicheng.org/SIGGRAPH2013/data/{kind}.zip"), 1 << 20))
-    films = sorted((i for i in z.infolist() if re.search(r"\.(avi|mp4|mov)$", i.filename, re.I) and "__MACOSX" not in i.filename and i.file_size > 2e6), key=lambda i: i.file_size)
+    films = sorted((i for i in z.infolist() if re.search(r"\.(avi|mp4|mov)$", i.filename, re.I) and "__MACOSX" not in i.filename and not re.search(r"stb|stab|result", i.filename, re.I) and i.file_size > 2e6), key=lambda i: i.file_size)
     for i in films[1:1 + count]:
         to = OUT / (kind + "-" + re.sub(r"[^\w.]", "_", i.filename.rsplit("/", 1)[-1])); to.write_bytes(z.read(i)); print(to, i.file_size, flush=True)
 

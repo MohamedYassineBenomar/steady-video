@@ -71,7 +71,7 @@ private:
     double long_;                                            // the longer side in pixels
     void first(int i, const std::vector<Step>& steps, double sx, double sy);
     void fill();
-    double refine(double lens, double readout, int from, int to, int rounds, int skip, std::vector<Vec>& turn);
+    double refine(double lens, double readout, int from, int to, int rounds, int skip, bool judge, std::vector<Vec>& turn);
     void calibrate();
     Eye eye(int frame, double trust) const;
     void source(const Eye& eye, double x, double y, double crop, double& sx, double& sy) const;

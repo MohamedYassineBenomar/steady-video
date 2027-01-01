@@ -378,19 +378,19 @@ void Study::first(int, const std::vector<Step>& steps, double sx, double sy) {
             dx[i] = b[i].x - a[i].x; dy[i] = b[i].y - a[i].y;
         }
         turn = {median(dy), -median(dx), 0};
-        improve(a.data(), b.data(), n, lens_, 0.04, SHARP, 9, turn, pair.zoom);
+        improve(a.data(), b.data(), n, lens_, 0.04, 3 * SHARP, 6, turn, pair.zoom);
         const Matrix m(back(turnOf(turn)));
-        int good = 0;
+        int near = 0;
         for (int i = 0; i < n; i++) {
             const Vec p = m * Vec{a[i].x, a[i].y, 1};
             const double ex = (b[i].x - (1 + pair.zoom) * p.x / p.z) * lens_, ey = (b[i].y - (1 + pair.zoom) * p.y / p.z) * lens_;
-            const double e = std::sqrt(ex * ex + ey * ey);
-            if (e < 2.5 * SHARP) good++;
-            if (e < 8 * SHARP)
-                matches_.push_back({(int16_t)std::lround(a[i].x * lens_ / UNIT), (int16_t)std::lround(a[i].y * lens_ / UNIT),
-                                    (int16_t)std::lround(b[i].x * lens_ / UNIT), (int16_t)std::lround(b[i].y * lens_ / UNIT)});
+            if (ex * ex + ey * ey > 144 * SHARP * SHARP) continue;
+            near++;
+            matches_.push_back({(int16_t)std::lround(a[i].x * lens_ / UNIT), (int16_t)std::lround(a[i].y * lens_ / UNIT),
+                                (int16_t)std::lround(b[i].x * lens_ / UNIT), (int16_t)std::lround(b[i].y * lens_ / UNIT)});
         }
-        pair.ok = good >= 10 && good >= 0.2 * n && std::abs(pair.zoom) < 0.15;
+        // Not strict yet: in a wild turn the picture itself bends, which only refine() understands.
+        pair.ok = near >= 10 && near >= 0.3 * n && std::abs(pair.zoom) < 0.15;
         if (!pair.ok) matches_.resize(pair.first);
     }
     pair.count = (uint32_t)matches_.size() - pair.first;
@@ -413,8 +413,9 @@ void Study::fill() {
     }
 }
 
-// The turns again, now knowing that the rows of a picture are not filmed at the same time.
-double Study::refine(double lens, double readout, int from, int to, int rounds, int skip, std::vector<Vec>& turn) {
+// The turns again, now knowing that the rows of a picture are not filmed at the same time. In the end it can judge
+// which turns are to be trusted.
+double Study::refine(double lens, double readout, int from, int to, int rounds, int skip, bool judge, std::vector<Vec>& turn) {
     std::vector<Spot> a, b;
     double cost = 0;
     for (int round = 0; round < rounds; round++) {
@@ -422,7 +423,7 @@ double Study::refine(double lens, double readout, int from, int to, int rounds, 
         const std::vector<Bend> bends = bendsOf(turn, time_, from, to + 1);
         int counted = 0;
         for (int i = from; i <= to; i++) {
-            const Pair& pair = pairs_[i];
+            Pair& pair = pairs_[i];
             if (!pair.ok) continue;
             a.clear(); b.clear();
             for (uint32_t k = 0; k < pair.count; k += skip) {
@@ -433,8 +434,17 @@ double Study::refine(double lens, double readout, int from, int to, int rounds, 
                 a.push_back({p.x / p.z, p.y / p.z}); b.push_back({q.x / q.z, q.y / q.z});
             }
             double zoom = pair.zoom;
-            cost += improve(a.data(), b.data(), (int)a.size(), lens, SHARP, SHARP, 3, turn[i], zoom);
+            cost += improve(a.data(), b.data(), (int)a.size(), lens, round < 2 ? 4 * SHARP : SHARP, SHARP, 4, turn[i], zoom);
             counted++;
+            if (!judge || round + 1 < rounds) continue;
+            const Matrix m(back(turnOf(turn[i])));
+            int good = 0;
+            for (size_t k = 0; k < a.size(); k++) {
+                const Vec t = m * Vec{a[k].x, a[k].y, 1};
+                const double ex = b[k].x - (1 + zoom) * t.x / t.z, ey = b[k].y - (1 + zoom) * t.y / t.z;
+                good += ex * ex + ey * ey < 9 * SHARP * SHARP / (lens * lens);
+            }
+            if (good < 10 || good < 0.2 * a.size()) pair.ok = false;
         }
         if (counted) cost /= counted;
     }
@@ -461,7 +471,7 @@ void Study::calibrate() {
     auto cost = [&](double lens, double readout) {
         std::vector<Vec> turn = turn_;
         if (lens != 0.8) for (int i = std::max(0, from - 1); i <= std::min(n - 1, to + 1); i++) { turn[i].x *= 0.8 / lens; turn[i].y *= 0.8 / lens; }
-        return refine(lens, readout, from, to, 4, 2, turn);
+        return refine(lens, readout, from, to, 4, 2, false, turn);
     };
     auto closer = [&](double lens, double& best, double& value, double step, double until) {
         for (; step > until; step /= 2)
@@ -496,7 +506,7 @@ void Study::finish() {
     if (turn_.empty()) return;
     fill();
     calibrate();
-    refine(lens_, readout_, 0, (int)turn_.size() - 1, 6, 1, turn_);
+    refine(lens_, readout_, 0, (int)turn_.size() - 1, 6, 1, true, turn_);
     fill();
     curve_.clear();
     for (const Bend& b : bendsOf(turn_, time_, 0, frames() - 1)) curve_.insert(curve_.end(), {b.b, b.c, b.later, b.sooner});
