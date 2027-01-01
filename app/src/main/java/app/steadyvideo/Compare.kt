@@ -166,11 +166,11 @@ fun Compare(before: Uri, after: Uri, tall: Boolean, close: () -> Unit) {
         activity.requestedOrientation = if (tall) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        bars.hide(WindowInsetsCompat.Type.systemBars())
+        bars.hide(WindowInsetsCompat.Type.statusBars())          // without the buttons below Android would explain itself on top of the films
         onDispose {
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            bars.show(WindowInsetsCompat.Type.systemBars())
+            bars.show(WindowInsetsCompat.Type.statusBars())
             twin.close()
         }
     }

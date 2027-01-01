@@ -82,7 +82,7 @@ def compare(name, source, made, press):
     """Opens the comparison, stops it with a tap on the picture at [press], and looks whether both show the same moment."""
     begun = len(ticks()); tap("^Compare side by side$"); time.sleep(6); screen(f"{name}-playing"); shell("input tap %d %d" % press); time.sleep(3)
     at = boxes(); seen = screen(f"{name}-still"); a, b = at.get("Video before"), at.get("Video after")
-    if not (a and b): check(f"{name}: both are there", False, str(list(at)[:20])); return None
+    if not (a and b): check(f"{name}: both are there", False, str(list(at)[:20])); shell("input keyevent KEYCODE_BACK"); return None
     check(f"{name}: old on the left, new on the right", a[2] <= b[0] and abs(a[1] - b[1]) < 4 and a[2] - a[0] == b[2] - b[0], f"{a} {b} on {seen.shape[1]}x{seen.shape[0]}")
     (i, x), (j, y) = moment(seen, a, source), moment(seen, b, made); check(f"{name}: the same moment", abs(i - j) <= 1 and max(x, y) < 14, f"picture {i} (off by {x}) and {j} (off by {y})")
     t = ticks(begun); d = [abs(v[2]) for v in t[5:]]; check(f"{name}: together while playing", len(d) > 8 and np.median(d) < 40 and max(d[-4:]) < 80, f"apart by {np.median(d) if d else '?'} ms, {[int(v[2]) for v in t]}")
