@@ -84,9 +84,28 @@ void square(const Grey& g, float x, float y, int half, float* out) {
 
 bool inside(const Grey& g, float x, float y) { return x >= -2 && y >= -2 && x <= g.w + 1 && y <= g.h + 1; }
 
-// Lucas-Kanade from the smallest picture to the largest. Brightness changes do not matter.
-bool follow(const Grey* from, const Grey* to, int levels, float x, float y, float& ox, float& oy) {
-    float dx = 0, dy = 0;
+// The shift of the whole picture after a wild jump, found by trying them all on the smallest picture.
+void jump(const Grey& a, const Grey& b, float& bx, float& by) {
+    const int reachX = a.w / 3, reachY = a.h / 3;
+    double best = 1e18;
+    for (int dy = -reachY; dy <= reachY; dy++)
+        for (int dx = -reachX; dx <= reachX; dx++) {
+            const int x0 = std::max(0, -dx), x1 = std::min(a.w, a.w - dx), y0 = std::max(0, -dy), y1 = std::min(a.h, a.h - dy);
+            int64_t sum = 0, square = 0;
+            for (int y = y0; y < y1; y++) {
+                const uint8_t *p = a.row(y), *q = b.row(y + dy) + dx;
+                int s = 0, t = 0;
+                for (int x = x0; x < x1; x++) { const int d = p[x] - q[x]; s += d; t += d * d; }
+                sum += s; square += t;
+            }
+            const double n = (double)(x1 - x0) * (y1 - y0), mean = sum / n, value = square / n - mean * mean;
+            if (value < best) { best = value; bx = (float)dx; by = (float)dy; }
+        }
+}
+
+// Lucas-Kanade from the smallest picture to the largest, starting from a shift of (dx, dy) there. Brightness changes
+// do not matter.
+bool follow(const Grey* from, const Grey* to, int levels, float x, float y, float dx, float dy, float& ox, float& oy) {
     float wide[WIDE * WIDE], old[AREA], gx[AREA], gy[AREA], now[AREA];
     for (int l = levels - 1; l >= 0; l--) {
         const float scale = 1.0f / (float)(1 << l), px = x * scale, py = y * scale;
@@ -313,9 +332,20 @@ std::vector<Step> Tracker::next(const uint8_t* grey, int w, int h) {
     if (!started_) { started_ = true; return steps; }
     std::vector<float> places;
     corners(before_[1], places);
-    for (size_t i = 0; i + 1 < places.size(); i += 2) {
-        float x, y;
-        if (follow(before_, now_, LEVELS, places[i], places[i + 1], x, y)) steps.push_back({places[i], places[i + 1], x, y});
+    auto all = [&](float dx, float dy) {
+        std::vector<Step> found;
+        for (size_t i = 0; i + 1 < places.size(); i += 2) {
+            float x, y;
+            if (follow(before_, now_, LEVELS, places[i], places[i + 1], dx, dy, x, y)) found.push_back({places[i], places[i + 1], x, y});
+        }
+        return found;
+    };
+    steps = all(0, 0);
+    if (steps.size() < places.size() / 4) {                  // places holds two numbers per point: fewer than half found
+        float dx = 0, dy = 0;
+        jump(before_[LEVELS - 1], now_[LEVELS - 1], dx, dy);
+        std::vector<Step> again = all(dx, dy);
+        if (again.size() > steps.size()) steps.swap(again);
     }
     return steps;
 }
