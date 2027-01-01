@@ -4,7 +4,7 @@ on:
     branches: [main, try]
     paths-ignore: ["**.md", "tools/bench*", "tools/publish.sh", "tools/sign_apk.py", ".github/workflows/core.yml"]
   workflow_dispatch:
-    inputs: { apis: { description: "Android versions to test", default: "[34, 36]" } }
+    inputs: { apis: { description: "Android versions to test", default: "[29, 34, 36]" } }
 concurrency: { group: "build-${{ github.ref }}", cancel-in-progress: true }
 permissions: { contents: write }
 jobs:
@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix: { api: "${{ fromJSON(inputs.apis || '[34, 36]') }}" }
+      matrix: { api: "${{ fromJSON(inputs.apis || '[29, 34, 36]') }}" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
