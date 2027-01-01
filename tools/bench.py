@@ -67,11 +67,12 @@ def scene(size=4096):
     img = np.full((size, size, 3), 128, np.float32)
     for o in range(3, 11):
         img += cv2.resize(rng.normal(0, 1, (2 ** o, 2 ** o, 3)).astype(np.float32), (size, size), interpolation=cv2.INTER_CUBIC) * 60 / (o - 1)
+    img = np.clip(img, 0, 255).astype(np.uint8)
     for _ in range(900):
         x, y = rng.integers(0, size, 2); w, h = rng.integers(15, 260, 2); c = rng.integers(0, 255, 3).tolist()
         if rng.random() < .6: cv2.rectangle(img, (int(x), int(y)), (int(x + w), int(y + h)), c, -1)
         else: cv2.putText(img, "STEADY"[:rng.integers(1, 7)], (int(x), int(y)), cv2.FONT_HERSHEY_SIMPLEX, float(rng.uniform(.8, 4)), c, int(rng.integers(2, 9)))
-    return np.clip(cv2.GaussianBlur(img, (0, 0), 1), 0, 255).astype(np.uint8)
+    return cv2.GaussianBlur(img, (0, 0), 1)
 
 def noise(n, low, high, rate):
     """Random movement between two frequencies, size 1."""

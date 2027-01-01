@@ -9,7 +9,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -q > /dev/null && sudo apt-get install -yq ffmpeg > /dev/null && pip install -q opencv-python-headless numpy
+      - run: sudo apt-get update -q > /dev/null && sudo apt-get install -yq ffmpeg > /dev/null && pip install -q "opencv-python-headless<5" numpy
       - run: python3 tools/bench.py bench-out
       - if: always()
         run: mkdir -p show && cp bench-out/*.jpg show/ || true
@@ -33,7 +33,7 @@ jobs:
             find $kind -type f \( -iname '*.avi' -o -iname '*.mp4' -o -iname '*.mov' \) -size +100k | grep -v __MACOSX | sort | awk 'NR%5==2' | head -2 | while read -r f; do cp "$f" "../films/$kind-$(basename "$f")"; done
           done
           cd .. && rm -rf zip && ls -l films
-      - run: sudo apt-get update -q > /dev/null && sudo apt-get install -yq ffmpeg > /dev/null && pip install -q opencv-python-headless numpy && ls -l films
+      - run: sudo apt-get update -q > /dev/null && sudo apt-get install -yq ffmpeg > /dev/null && pip install -q "opencv-python-headless<5" numpy && ls -l films
       - run: python3 tools/bench.py bench-out films/* --real-only
       - if: always()
         run: mkdir -p show && cp bench-out/*.jpg show/ || true

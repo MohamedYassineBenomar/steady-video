@@ -39,7 +39,7 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-          sudo apt-get update -q > /dev/null && sudo apt-get install -yq ffmpeg > /dev/null; pip install -q opencv-python-headless numpy
+          sudo apt-get update -q > /dev/null && sudo apt-get install -yq ffmpeg > /dev/null; pip install -q "opencv-python-headless<5" numpy
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup "$ANDROID_HOME/ndk"
           python3 tools/bench.py e2e-out --film
       - name: Use it on Android ${{ matrix.api }}
