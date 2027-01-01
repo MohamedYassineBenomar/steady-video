@@ -3,7 +3,8 @@
 import atexit, hashlib, json, re, subprocess, sys, time, xml.etree.ElementTree as ET
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
-from measure import motion, shake
+import cv2, numpy as np
+from measure import frames, motion, shake
 
 OUT = Path("e2e-out"); OUT.mkdir(exist_ok=True); APP = "app.steadyvideo"; ALBUM = "/sdcard/Movies/Steady Video"; failed = []
 
@@ -42,7 +43,7 @@ def about(path):
     return dict(size=(v["width"], v["height"]), codec=v["codec_name"], frames=int(v["nb_read_packets"]), turn=turn % 360, seconds=float(d["format"]["duration"]), rate=int(d["format"]["bit_rate"]),
                 sound=hashlib.md5(subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a", "-c", "copy", "-f", "data", "-"], capture_output=True).stdout).hexdigest() if a else None)
 
-def films(): return [x for x in shell(f"ls '{ALBUM}' 2>/dev/null").splitlines() if x.strip()]
+def films(): return [x.strip() for x in shell(f"ls -t '{ALBUM}' 2>/dev/null").splitlines() if x.strip()]  # the newest first
 def ids(): return dict(reversed(x) for x in re.findall(r"_id=(\d+), _display_name=([^\n\r,]+)", shell("content query --uri content://media/external/video/media --projection _id:_display_name")))
 def put(path):
     adb("push", str(path), f"/sdcard/Movies/{path.name}"); shell("content call --uri content://media --method scan_volume --arg external_primary")
@@ -51,7 +52,7 @@ def put(path):
         time.sleep(1)
     sys.exit(f"{path.name} did not get into the gallery")
 def share(name):
-    shell(f"am start -W -a android.intent.action.SEND -t video/mp4 --eu android.intent.extra.STREAM content://media/external/video/media/{ids()[name]} --grant-read-uri-permission -n {APP}/.MainActivity")
+    shell(f"am start -W -a android.intent.action.SEND -t video/mp4 -d content://media/external/video/media/{ids()[name]} --eu android.intent.extra.STREAM content://media/external/video/media/{ids()[name]} --grant-read-uri-permission -n {APP}/.MainActivity")
 def wait_done(times, wait=420):
     end = time.time() + wait
     while time.time() < end:
@@ -60,13 +61,17 @@ def wait_done(times, wait=420):
         if "failed" in l: return None
         time.sleep(1)
 
-def judge(name, source, limit=.3):
+def judge(name, source, wanted, limit=.3):
     """The film the app made, against the one it was made from."""
-    found = f"{source.stem}-steady.mp4"; made = OUT / f"{name}.mp4"; adb("pull", f"{ALBUM}/{found}", str(made))
-    if not made.exists(): return check(name, False, f"{found} is not there: {films()}")
+    found = films(); made = OUT / f"{name}.mp4"
+    if found: adb("pull", f"{ALBUM}/{found[0]}", str(made))
+    if not made.exists(): return check(name, False, f"no film: {found}")
+    check(name + ": its name", bool(re.fullmatch(wanted + r"-steady\.mp4", found[0])), found[0])
     a, b = about(source), about(made); x, y = shake(motion(source)), shake(motion(made))
     check(name + ": same film", b["size"] == a["size"] and abs(b["frames"] - a["frames"]) <= 1 and a["turn"] == b["turn"] and abs(a["seconds"] - b["seconds"]) < .15, f"{a} -> {b}")
     check(name + ": same sound", a["sound"] == b["sound"], str(b["sound"]))
+    tint = lambda p: np.mean([cv2.resize(f, None, fx=.1, fy=.1, interpolation=cv2.INTER_AREA)[8:-8, 8:-8].mean((0, 1)) for f in frames(p)], 0)
+    c, d = tint(source), tint(made); check(name + ": same colours", np.abs(c - d).max() < 5, f"{c.round(1)} -> {d.round(1)}")
     check(name + ": calm", y < limit * x, f"shake {x:.2f} -> {y:.2f} ({100 * (1 - y / x):.0f} % less)")
 
 # ---------------------------------------------------------------- the test films
@@ -100,13 +105,13 @@ if find("^Allow$", 8): tap("^Allow$")
 time.sleep(4); shot("5-working")
 said = wait_done(1); check("done", bool(said), str(said))
 check("says what it did", bool(find(r"\d+% less shaking", 30))); time.sleep(2); shot("6-after"); tap("^Before$"); time.sleep(3); shot("7-before"); tap("^After$"); time.sleep(2)
-judge("wide", wide)
+judge("wide", wide, r"\d{8}_\d{6}|holiday")
 
 # ---------------------------------------------------------------- shared from the gallery, upright, H.265, and the user leaves
 put(tall); share(tall.name); tap("^Make it steady$", 60); time.sleep(3); shell("input keyevent KEYCODE_HOME")
 said = wait_done(2); check("goes on in the background", bool(said), str(said)); time.sleep(2)
 check("says that it is ready", "Your steady video is ready" in shell("dumpsys notification --noredact"))
-shell(f"am start -W -n {APP}/.MainActivity"); check("still there", bool(find(r"\d+% less shaking", 30))); time.sleep(2); shot("8-upright"); judge("tall", tall)
+shell(f"am start -W -n {APP}/.MainActivity"); check("still there", bool(find(r"\d+% less shaking", 30))); time.sleep(2); shot("8-upright"); judge("tall", tall, "upright")
 
 # ---------------------------------------------------------------- another strength uses what is known already
 tap("^Other strength$"); tap("^Strong$"); before = len(films()); tap("^Make it steady$"); said = wait_done(3); check("another strength", bool(said) and len(films()) == before + 1, f"{said} {films()}")

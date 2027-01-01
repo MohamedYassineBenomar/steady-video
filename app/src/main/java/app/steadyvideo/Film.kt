@@ -44,14 +44,16 @@ class Film(private val context: Context, val uri: Uri) {
         } finally { about.release() }
         name = runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
-        }.getOrNull()?.substringBeforeLast('.')?.take(80)?.ifBlank { null } ?: "video"
+        }.getOrNull()?.substringBeforeLast('.')?.take(80)
+            ?.takeIf { it.any(Char::isLetter) || it.length > 7 }  // Android's video picker gives just a number
+            ?: java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT).format(java.util.Date())
     }
 
     /** The first track of this kind ("video/" or "audio/"), ready to be read. */
     fun open(kind: String): Pair<MediaExtractor, MediaFormat>? {
         val source = MediaExtractor()
         try {
-            source.setDataSource(context, uri, null)
+            context.contentResolver.openAssetFileDescriptor(uri, "r")!!.use { source.setDataSource(it) }
             for (i in 0 until source.trackCount) {
                 val format = source.getTrackFormat(i)
                 if (format.getString(MediaFormat.KEY_MIME)?.startsWith(kind) == true) { source.selectTrack(i); return source to format }

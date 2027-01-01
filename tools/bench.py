@@ -30,7 +30,7 @@ def steady(film, crop, fps=FPS):
 
 def write(path, pictures, fps=FPS):
     first = next(pictures); h, w = first.shape[:2]
-    p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", str(path)], stdin=subprocess.PIPE)
+    p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-", "-vf", "scale=out_color_matrix=bt709:out_range=tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", str(path)], stdin=subprocess.PIPE)
     p.stdin.write(first.tobytes())
     for f in pictures: p.stdin.write(f.tobytes())
     p.stdin.close(); assert p.wait() == 0
@@ -110,6 +110,8 @@ def made_up():
         over = render(OUT / f"{name}.mp4", mesh, OUT / f"{name}-steady.mp4"); a, b = shake(motion(OUT / f"{name}.mp4")), shake(motion(OUT / f"{name}-steady.mp4"))
         if name in ("walk", "violent", "pan"): slices(name, OUT / f"{name}.mp4", OUT / f"{name}-steady.mp4")
         text = f"movement {size:.1f} px, error {wrong:.2f} px, roll error {rollWrong:.2f} px, readout {said['readout']*1000:.1f} ms (true {k.get('readout', .02)*1000:.0f}), lens {said['lens']:.2f}, crop {said['crop']:.3f}, outside {over:.2f} px, shake {a:.2f} -> {b:.2f}, {said['msTrack']:.1f} ms/picture, finish {said['sFinish']:.1f} s, plan {said['sPlan']:.1f} s"
+        each = np.sqrt(((turns[:, :2] * lens - truth[:, :2] * F) ** 2).sum(1)); worst = np.argsort(-each)[:5]
+        if each.max() > 1.5: text += " | worst " + ", ".join(f"{i}: {each[i]:.1f} of {np.hypot(*truth[i, :2]) * F:.0f} px" for i in worst)
         limit = {"violent": .22, "tripod": 9}.get(name, .12)
         check(name, wrong < max(.25, .03 * size) and over < .5 and b < max(.25, limit * a) and (name == "tripod" or abs(said["readout"] - k.get("readout", .02)) < .005), text)
         if name == "tripod": check("tripod stays as it is", said["crop"] < .02, f"crop {said['crop']:.3f}")
