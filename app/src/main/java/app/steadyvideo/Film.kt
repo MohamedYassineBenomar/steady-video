@@ -45,7 +45,7 @@ class Film(private val context: Context, val uri: Uri) {
         name = runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
         }.getOrNull()?.substringBeforeLast('.')?.take(80)
-            ?.takeIf { it.any(Char::isLetter) || it.length > 7 }  // Android's video picker gives just a number
+            ?.takeIf { !it.all(Char::isDigit) }  // Android's video picker gives just a number
             ?: java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT).format(java.util.Date())
     }
 

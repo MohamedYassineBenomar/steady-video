@@ -85,6 +85,7 @@ private class Writer(film: Film, rate: Double, target: FileDescriptor) : MediaCo
     @Volatile private var trouble: Throwable? = null
     private var picture = -1
     private var voice = -1
+    private var heard = 0
     private var started = false
 
     init {
@@ -159,17 +160,19 @@ private class Writer(film: Film, rate: Double, target: FileDescriptor) : MediaCo
             muxer.writeSampleData(picture, codec.getOutputBuffer(index)!!, info)
         }
         codec.releaseOutputBuffer(index, false)
-        if (last) { listen(Long.MAX_VALUE); done.countDown() }
+        if (last) { listen(Long.MAX_VALUE); if (sound != null && heard == 0) sounds = false; done.countDown() }
     }
 
-    /** Copies the sound up to this moment, as it is. */
+    /** Copies the sound up to this moment, as it is. What lies before the film's start (a negative time) is not heard. */
     private fun listen(until: Long) {
         val from = sound?.first ?: return
-        while (voice >= 0 && from.sampleTime in 0..until) {
+        while (voice >= 0 && from.sampleTrackIndex >= 0 && from.sampleTime <= until) {
             val size = from.readSampleData(bytes, 0)
-            if (size < 0) break
-            info.set(0, size, from.sampleTime, MediaCodec.BUFFER_FLAG_KEY_FRAME)
-            muxer.writeSampleData(voice, bytes, info)
+            if (size > 0 && from.sampleTime >= 0) {
+                info.set(0, size, from.sampleTime, MediaCodec.BUFFER_FLAG_KEY_FRAME)
+                muxer.writeSampleData(voice, bytes, info)
+                heard++
+            }
             if (!from.advance()) break
         }
     }

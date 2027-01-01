@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Uses the app on an emulator like a person, and measures the films it makes."""
-import atexit, hashlib, json, re, subprocess, sys, time, xml.etree.ElementTree as ET
+import atexit, json, re, subprocess, sys, time, xml.etree.ElementTree as ET
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import cv2, numpy as np
@@ -41,7 +41,8 @@ def about(path):
     v = next(s for s in d["streams"] if s["codec_type"] == "video"); a = [s for s in d["streams"] if s["codec_type"] == "audio"]
     turn = next((int(x["rotation"]) for x in v.get("side_data_list", []) if "rotation" in x), 0)
     return dict(size=(v["width"], v["height"]), codec=v["codec_name"], frames=int(v["nb_read_packets"]), turn=turn % 360, seconds=float(d["format"]["duration"]), rate=int(d["format"]["bit_rate"]),
-                sound=hashlib.md5(subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a", "-c", "copy", "-f", "data", "-"], capture_output=True).stdout).hexdigest() if a else None)
+                colour="/".join(v.get(k, "?") for k in ("color_range", "color_space", "color_transfer")), sound=sound(path) if a else None)
+def sound(path): return subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a", "-c", "copy", "-f", "data", "-"], capture_output=True).stdout
 
 def films(): return [x.strip() for x in shell(f"ls -t '{ALBUM}' 2>/dev/null").splitlines() if x.strip()]  # the newest first
 def ids(): return dict(reversed(x) for x in re.findall(r"_id=(\d+), _display_name=([^\n\r,]+)", shell("content query --uri content://media/external/video/media --projection _id:_display_name")))
@@ -67,11 +68,15 @@ def judge(name, source, wanted, limit=.3):
     if found: adb("pull", f"{ALBUM}/{found[0]}", str(made))
     if not made.exists(): return check(name, False, f"no film: {found}")
     check(name + ": its name", bool(re.fullmatch(wanted + r"-steady\.mp4", found[0])), found[0])
-    a, b = about(source), about(made); x, y = shake(motion(source)), shake(motion(made))
+    a, b = about(source), about(made); was, now = a.pop("sound"), b.pop("sound"); x, y = shake(motion(source)), shake(motion(made))
     check(name + ": same film", b["size"] == a["size"] and abs(b["frames"] - a["frames"]) <= 1 and a["turn"] == b["turn"] and abs(a["seconds"] - b["seconds"]) < .15, f"{a} -> {b}")
-    check(name + ": same sound", a["sound"] == b["sound"], str(b["sound"]))
-    tint = lambda p: np.mean([cv2.resize(f, None, fx=.1, fy=.1, interpolation=cv2.INTER_AREA)[8:-8, 8:-8].mean((0, 1)) for f in frames(p)], 0)
-    c, d = tint(source), tint(made); check(name + ": same colours", np.abs(c - d).max() < 5, f"{c.round(1)} -> {d.round(1)}")
+    check(name + ": same sound", now and was.endswith(now) and len(now) > .97 * len(was), f"{len(was)} -> {len(now or '')} bytes")  # the inaudible start may be missing
+    def tint(path, cut):
+        """The average colour, and how colourful it is, of the part both films show."""
+        small = []
+        for f in frames(path): h, w = f.shape[:2]; y, x = int(h * cut), int(w * cut); small.append(cv2.resize(f[y:h - y, x:w - x], (32, 18), interpolation=cv2.INTER_AREA).astype(float))
+        small = np.array(small); return np.append(small.mean((0, 1, 2)), [small.std((0, 1, 2)).mean(), (small.max(3) - small.min(3)).mean()])
+    c, d = tint(source, .1), tint(made, .05); check(name + ": same colours", np.abs(c - d).max() < 4, f"{c.round(1)} -> {d.round(1)}")
     check(name + ": calm", y < limit * x, f"shake {x:.2f} -> {y:.2f} ({100 * (1 - y / x):.0f} % less)")
 
 # ---------------------------------------------------------------- the test films
