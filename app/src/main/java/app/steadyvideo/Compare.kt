@@ -6,6 +6,8 @@ import android.graphics.SurfaceTexture
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.net.Uri
@@ -46,6 +48,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * One film, or two that play as one: the last is heard, the silent first is kept beside it. They play again and again.
@@ -71,12 +74,13 @@ private class Films(context: Context, private val films: List<Uri>, guess: Float
     private var begun = false
     private var closed = false
     private var since = 0L
+    private var late = 0                                      // how much later the silent film shows the same picture
     private val sound = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build()
     private val loudest = context.getSystemService(AudioManager::class.java)
     private val turn = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(sound)
         .setOnAudioFocusChangeListener({ if (it == AudioManager.AUDIOFOCUS_LOSS || it == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) on { if (playing) turnOff() } }, hand).build()
 
-    init { on { players = films.map { MediaPlayer() }; players.forEachIndexed { i, p -> open(context.applicationContext, p, i) }; tick() } }
+    init { on { if (films.size == 2) late = first(context, films[0]) - first(context, films[1]); players = films.map { MediaPlayer() }; players.forEachIndexed { i, p -> open(context.applicationContext, p, i) }; tick() } }
 
     private fun on(work: () -> Unit) = hand.post {
         if (!closed) try { work() } catch (e: Exception) { Log.w("Steady", "films", e); failed = true }
@@ -85,12 +89,12 @@ private class Films(context: Context, private val films: List<Uri>, guess: Float
     private fun open(context: Context, p: MediaPlayer, i: Int) {
         p.setAudioAttributes(sound)
         p.setOnErrorListener { _, what, extra -> Log.w("Steady", "films: player $i: $what $extra"); failed = true; true }
-        p.setOnPreparedListener {
+        p.setOnPreparedListener { on {
             prepared++
             if (i < films.size - 1) p.setVolume(0f, 0f) else if (p.videoHeight > 0) shape = p.videoWidth.toFloat() / p.videoHeight
             p.isLooping = films.size == 1
             begin()
-        }
+        } }
         p.setOnSeekCompleteListener { on { arrived() } }
         p.setOnCompletionListener { on { if (playing && !held && !away) seek(0) } }
         p.setDataSource(context, films[i]); p.prepareAsync()
@@ -112,7 +116,7 @@ private class Films(context: Context, private val films: List<Uri>, guess: Float
         at = ms
         if (seeking > 0) { next = ms; return }
         seeking = films.size
-        for (p in players) { if (p.isPlaying) p.pause(); p.seekTo(ms.toLong(), MediaPlayer.SEEK_CLOSEST) }
+        players.forEachIndexed { i, p -> if (p.isPlaying) p.pause(); p.seekTo((if (i < films.size - 1) maxOf(0, ms + late) else ms).toLong(), MediaPlayer.SEEK_CLOSEST) }
     }
 
     private fun arrived() {
@@ -148,10 +152,14 @@ private class Films(context: Context, private val films: List<Uri>, guess: Float
     fun sleep() { on { if (!away) { away = true; loudest.abandonAudioFocusRequest(turn); if (begun) seek(players.last().currentPosition) } } }
     fun wake() { on { if (away) { away = false; if (begun) seek(at) } } }
 
-    private fun where(p: MediaPlayer): Double {
-        val t = p.timestamp
-        return if (t == null || t.mediaClockRate <= 0) p.currentPosition.toDouble()
-        else t.anchorMediaTimeUs / 1e3 + (System.nanoTime() - t.anchorSystemNanoTime) / 1e6 * t.mediaClockRate
+    /** When the first picture appears: not at 0 in every film. */
+    private fun first(context: Context, film: Uri): Int {
+        val source = MediaExtractor()
+        return try {
+            source.setDataSource(context, film, null)
+            source.selectTrack((0 until source.trackCount).first { source.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("video/") })
+            (source.sampleTime / 1000f).roundToInt().coerceIn(0, 2000)
+        } catch (e: Exception) { Log.w("Steady", "films: first picture", e); 0 } finally { source.release() }
     }
 
     /** Five times a second: the silent one goes a little faster or slower until both are at the same moment again. */
@@ -160,13 +168,12 @@ private class Films(context: Context, private val films: List<Uri>, guess: Float
         if (!playing || held || away || seeking > 0 || !begun || failed) return
         at = players.last().currentPosition.coerceIn(0, length)
         if (films.size < 2) return
-        val ahead = where(players[0]) - where(players[1])
-        Log.d("Steady", "compare: at $at, ahead ${ahead.toInt()}, speed $speed")
-        when {
-            abs(ahead) > 400 && SystemClock.elapsedRealtime() - since > 3000 -> seek(at)
-            abs(ahead) > 15 -> go(0, speed * (1 - ahead / 500).coerceIn(.6, 1.3).toFloat())
-            else -> go(0, speed)
-        }
+        val ahead = players[0].currentPosition - players[1].currentPosition - late
+        val far = abs(ahead)
+        Log.d("Steady", "compare: at $at, ahead $ahead, speed $speed")
+        if (far > 400 && SystemClock.elapsedRealtime() - since > 3000) return seek(at)
+        val pull = when { far > 200 -> .4f; far > 60 -> .2f; far > 15 -> .06f; else -> 0f }   // in steps: not a new speed every time
+        go(0, speed * if (ahead > 0) 1 - pull else 1 + pull)
     }
 
     override fun close() {

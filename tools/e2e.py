@@ -85,7 +85,7 @@ def compare(name, source, made, press, pictures=1, ms=40):
     if not (a and b): check(f"{name}: both are there", False, str(list(at)[:20])); shell("input keyevent KEYCODE_BACK"); return None
     check(f"{name}: old on the left, new on the right", a[2] <= b[0] and abs(a[1] - b[1]) < 4 and a[2] - a[0] == b[2] - b[0], f"{a} {b} on {seen.shape[1]}x{seen.shape[0]}")
     (i, x), (j, y) = moment(seen, a, source), moment(seen, b, made); check(f"{name}: the same moment", abs(i - j) <= pictures and max(x, y) < 14, f"picture {i} (off by {x}) and {j} (off by {y})")
-    t = ticks(begun); d = [abs(v[2]) for v in t[5:]]; check(f"{name}: together while playing", len(d) > 8 and np.median(d) < ms, f"apart by {np.median(d) if d else '?'} ms, {[int(v[2]) for v in t]}")
+    t = ticks(begun); d = [abs(v[2]) for v in t[5:]]; check(f"{name}: together while playing", len(d) > 8 and np.median(d) < ms, f"apart by {np.median(d) if d else '?'} ms, {[int(v[2]) for v in t]}, speed {[round((w[1] - v[1]) / 1000 / (w[0] - v[0]), 2) for v, w in zip(t[4::6], t[10::6])]}")
     return a, b
 
 def judge(name, source, wanted, limit=.3):
@@ -194,7 +194,7 @@ real = sorted(Path("films").glob("Regular-18*")) if Path("films").exists() else 
 if real:
     street = OUT / "street.mp4"; run("ffmpeg", "-v", "error", "-y", "-i", str(real[0]), "-t", "8", "-an", "-c:v", "libx264", "-crf", "17", "-pix_fmt", "yuv420p", str(street)); put(street); share(street.name); find("^Advanced options$", 60); options("^Reset$", "^Don't cut$"); shell("input swipe 540 1700 540 700 300"); time.sleep(1); tap("^Done$"); tap("^Make it steady$")
     said = wait_done(7); check("a real film with nothing cut", bool(said), str(said))
-    if said: m = made("street-filled"); look("street", street, m); x, y = shake(motion(street)), shake(motion(m)); check("real: calm", y < .2 * x, f"shake {x:.2f} -> {y:.2f}, size {scale(street, m):.3f}, detail at the edges {rim(street):.2f} -> {rim(m):.2f}"); find("^Share$", 20); shot("16-street"); compare("compare-street", street, m, (600, 450), pictures=3, ms=100); tap("^Close$")
+    if said: m = made("street-filled"); look("street", street, m); x, y = shake(motion(street)), shake(motion(m)); check("real: calm", y < .2 * x, f"shake {x:.2f} -> {y:.2f}, size {scale(street, m):.3f}, detail at the edges {rim(street):.2f} -> {rim(m):.2f}"); find("^Share$", 20); shot("16-street"); compare("compare-street", street, m, (600, 450), ms=100); tap("^Close$")
 else: print("no real film here", flush=True)
 
 pale = OUT / "pale.mp4"; run("ffmpeg", "-v", "error", "-y", "-i", str(wide), "-vf", "eq=contrast=0.25", "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", "-c:a", "copy", str(pale)); put(pale); share(pale.name); find("^Advanced options$", 60); options("^Reset$", "^Don't cut$"); shell("input swipe 540 1700 540 700 300"); time.sleep(1); tap("^Done$"); n = len(re.findall(r"done in (\d+) ms", log())); tap("^Make it steady$")
