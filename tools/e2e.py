@@ -152,9 +152,15 @@ def kill():
         if not shell(f"pidof {APP}").strip(): return True
     return False
 def swipe_away():
-    """Out of the list of recent apps: with it goes the right to read a film that was shared."""
-    for block in re.split(r"\n(?=\S)", shell("am stack list")):
-        if APP in block: shell("am stack remove " + re.search(r"id=(\d+)", block)[1])
+    """Out of the list of recent apps."""
+    for _ in range(3):
+        tasks = re.findall(r"taskId=(\d+): " + APP, shell("am stack list"))
+        for block in re.split(r"\n(?=\S)", shell("am stack list")):
+            if APP in block: shell("am stack remove " + re.search(r"id=(\d+)", block)[1])
+        for t in tasks: shell(f"am task remove {t}")
+        time.sleep(1.5)
+        if APP not in shell("am stack list"): return True
+    print(shell("am stack list"), flush=True); return False
 def message(name):
     """Taps the message that the video is ready."""
     shell("cmd statusbar expand-notifications"); time.sleep(2); shot(name); tap("^Your steady video is ready$")
@@ -163,8 +169,8 @@ if compare("message-compare", tall, OUT / "tall.mp4", (300, 900), pictures=999, 
 shell("input keyevent KEYCODE_HOME"); time.sleep(2); check("stopped again", kill()); shell(f"am start -W -n {APP}/.MainActivity"); check("the result is still there", bool(find("^Compare side by side$", 30)))
 
 # ---------------------------------------------------------------- another strength uses what is known already
-tap("^Change$"); tap("^Strong$"); before = len(films()); tap("^Make it steady$"); time.sleep(2); shell("input keyevent KEYCODE_HOME"); time.sleep(1); swipe_away(); check("swiped away", APP not in shell("am stack list"))
-said = wait_done(3); check("another strength", bool(said) and len(films()) == before + 1, f"{said} {films()}"); time.sleep(3); check("the phone stops the app again", kill()); message("message-2")
+tap("^Change$"); tap("^Strong$"); before = len(films()); tap("^Make it steady$"); time.sleep(2); shell("input keyevent KEYCODE_HOME"); time.sleep(1); check("swiped away", swipe_away())
+said = wait_done(3); check("another strength", bool(said) and len(films()) == before + 1, f"{said} {films()}"); time.sleep(3); check("the phone stops the app again", kill()); shell(f"rm /sdcard/Movies/{tall.name}"); message("message-2")  # the film as it was is gone, too
 adb("pull", f"{ALBUM}/{films()[0]}", str(OUT / "strong.mp4")); hit = compare("message-swiped", tall, OUT / "strong.mp4", (300, 900), pictures=999, open=False); check("compares with the copy", "recalled, before: file" in log(), " | ".join(re.findall(r"(?:before|recalled).*", log())))
 if hit: tap("^Close$"); tap("^Change$"); check("the copy can be changed too", bool(find("^Make it steady$", 20)))
 
