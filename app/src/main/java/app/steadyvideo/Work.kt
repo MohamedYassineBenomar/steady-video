@@ -9,6 +9,7 @@ import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
@@ -18,15 +19,21 @@ import android.os.StatFs
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
+import java.io.File
 import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** What the message "Your steady video is ready" asks of the screen. */
+const val COMPARE = "app.steadyvideo.COMPARE"
 
 sealed interface State {
     data object Start : State
     data class Ready(val film: Uri) : State
     data class Working(val film: Uri, val building: Boolean, val share: Float, val left: Int?) : State
-    /** [tall]: higher than wide. [notes]: what else there is to say. */
-    data class Done(val film: Uri, val steady: Uri, val tall: Boolean, val title: String, val notes: List<String>) : State
+    /** [film]: as it was, null when it can no longer be opened. [tall]: higher than wide. [notes]: what else there is to say. [compare]: both are on the screen. */
+    data class Done(val film: Uri?, val steady: Uri, val tall: Boolean, val title: String, val notes: List<String>, val compare: Boolean = false) : State
     data class Failed(val film: Uri?, val reason: String) : State
 }
 
@@ -37,14 +44,70 @@ object Work {
     @Volatile var seen = false                               // is the app on the screen?
     private var study: Study? = null
     private var studied: Uri? = null
+    private lateinit var kept: SharedPreferences
 
     val busy get() = state.value is State.Working
 
-    fun choose(film: Uri?) { if (!busy) state.value = if (film == null) State.Start else State.Ready(film) }
+    fun open(context: Context) { kept = context.getSharedPreferences("app", Context.MODE_PRIVATE) }
+    fun choose(film: Uri?) { if (!busy) { forget(); state.value = if (film == null) State.Start else State.Ready(film) } }
+    fun compare(on: Boolean) { (state.value as? State.Done)?.let { if (it.film != null) state.value = it.copy(compare = on) } }
+
+    // ------------------------------------------------ the last result outlives the app: phones stop apps that are out of sight
+
+    /** Has the last result not been on the screen yet? */
+    var fresh: Boolean
+        get() = kept.getBoolean("fresh", false)
+        set(new) { kept.edit().putBoolean("fresh", new).commit() }
+
+    private fun forget() { kept.edit().remove("result").putBoolean("fresh", false).apply() }
+
+    private fun keep(done: State.Done, copy: File?) {
+        val all = JSONObject().put("film", done.film.toString()).put("steady", done.steady.toString()).put("tall", done.tall).put("title", done.title).put("notes", JSONArray(done.notes))
+        if (copy != null) all.put("copy", Uri.fromFile(copy).toString())
+        kept.edit().putString("result", all.toString()).putBoolean("fresh", !seen).commit()
+    }
+
+    /** Shows the last result again; with [compare] before and after play side by side at once. */
+    fun recall(context: Context, compare: Boolean) {
+        if (busy) return
+        if (state.value is State.Done) { if (compare) compare(true); return }
+        val text = kept.getString("result", null) ?: return
+        fun opens(uri: Uri) = runCatching { context.contentResolver.openFileDescriptor(uri, "r")!!.close() }.isSuccess
+        try {
+            val all = JSONObject(text)
+            val steady = Uri.parse(all.getString("steady"))
+            if (!opens(steady)) return forget()                // thrown away in the gallery
+            val film = listOf("film", "copy").filter(all::has).map { Uri.parse(all.getString(it)) }.firstOrNull(::opens)
+            val notes = all.getJSONArray("notes").let { n -> List(n.length()) { n.getString(it) } } + listOfNotNull("The video as it was can no longer be opened.".takeIf { film == null })
+            Log.i("Steady", "recalled, before: ${film?.scheme}")
+            state.value = State.Done(film, steady, all.getBoolean("tall"), all.getString("title"), notes, compare && film != null)
+        } catch (e: Exception) { Log.w("Steady", "recall", e); forget() }
+    }
+
+    /** A film that was shared may only be read as long as the app is open. To compare later too, it stays in the cache until the next one. */
+    private fun copy(context: Context, film: Film): File? {
+        if (film.uri.scheme == "file") return null             // it is the copy
+        val folder = File(context.cacheDir, "before").apply { deleteRecursively() }
+        val files = context.contentResolver
+        if (files.persistedUriPermissions.any { it.uri == film.uri && it.isReadPermission }) { Log.i("Steady", "before: may be read later too"); return null }
+        return try {
+            folder.mkdirs()
+            val copy = File(folder, film.name.replace('/', '_') + ".mp4")
+            files.openAssetFileDescriptor(film.uri, "r")!!.use { from ->
+                if (from.length > folder.usableSpace - 300_000_000) return null
+                from.createInputStream().use { i -> copy.outputStream().use { o -> i.copyTo(o, 1 shl 20) } }
+            }
+            Log.i("Steady", "before: copied, ${copy.length()} bytes")
+            copy
+        } catch (e: Exception) { Log.w("Steady", "before: not copied", e); folder.deleteRecursively(); null }
+    }
 
     fun start(context: Context, film: Uri, wish: Wish) {
         if (busy) return
         stop = false
+        val files = context.contentResolver                    // only the film of the last result has to stay readable
+        runCatching { files.takePersistableUriPermission(film, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        for (old in files.persistedUriPermissions) if (old.uri != film) runCatching { files.releasePersistableUriPermission(old.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         state.value = State.Working(film, false, 0f, null)
         val intent = Intent(context, WorkService::class.java).putExtra("wish", wish.text()).putExtra("film", film)
         // The service keeps the right to read the film, also when the screen is closed.
@@ -93,7 +156,10 @@ object Work {
             }
             files.update(target, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
             Log.i("Steady", "done in ${SystemClock.elapsedRealtime() - began} ms, crop ${plan.crop}, less ${plan.less}")
-            state.value = State.Done(uri, target, (film.height > film.width) != (film.turned % 180 != 0), title(wish, plan), notes(wish, plan, sounds))
+            val done = State.Done(uri, target, (film.height > film.width) != (film.turned % 180 != 0), title(wish, plan), notes(wish, plan, sounds))
+            target = null                                      // from here on it stays, whatever happens
+            keep(done, copy(context, film))
+            state.value = done
         } catch (e: Throwable) {
             target?.let { runCatching { files.delete(it, null, null) } }
             if (e is Stopped) state.value = State.Ready(uri)
@@ -130,6 +196,7 @@ object Work {
 class WorkService : Service() {
     private val notes by lazy { getSystemService(NotificationManager::class.java) }
 
+    override fun onCreate() { super.onCreate(); Work.open(this) }
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
@@ -147,8 +214,9 @@ class WorkService : Service() {
                 Work.run(this, film, wish) { val percent = (it.share * 100).toInt(); if (percent != told) { told = percent; notes.notify(1, note("work", "Making your video steady", percent)) } }
             } finally { awake.release() }
             stopForeground(STOP_FOREGROUND_REMOVE)
-            val text = when (Work.state.value) { is State.Done -> "Your steady video is ready"; is State.Failed -> "Your video could not be made steady"; else -> null }
-            if (text != null && !Work.seen) notes.notify(2, note("done", text, null))
+            val end = Work.state.value
+            val text = when (end) { is State.Done -> "Your steady video is ready"; is State.Failed -> "Your video could not be made steady"; else -> null }
+            if (text != null && !Work.seen) notes.notify(2, note("done", text, null, end is State.Done))
             stopSelf(id)
         }
         return START_NOT_STICKY
@@ -157,9 +225,10 @@ class WorkService : Service() {
     /** Android 15 and newer allow six hours a day of this kind of work. */
     override fun onTimeout(startId: Int, type: Int) { Work.stop = true; stopSelf() }
 
-    private fun note(channel: String, text: String, percent: Int?): Notification = Notification.Builder(this, channel)
+    private fun note(channel: String, text: String, percent: Int?, ready: Boolean = false): Notification = Notification.Builder(this, channel)
         .setSmallIcon(R.drawable.ic_mark).setContentTitle(text).setAutoCancel(percent == null).setOngoing(percent != null).setOnlyAlertOnce(true)
-        .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+        .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).apply { if (ready) action = COMPARE }, PendingIntent.FLAG_IMMUTABLE))
+        .apply { if (ready) setContentText("Tap to see before and after side by side") }
         .apply { if (percent != null) { setProgress(100, percent, percent == 0); setContentText("$percent%") } }
         .build()
 }

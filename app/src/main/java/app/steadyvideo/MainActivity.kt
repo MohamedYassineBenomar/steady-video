@@ -1,6 +1,7 @@
 package app.steadyvideo
 
 import android.Manifest
+import android.app.NotificationManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -60,7 +61,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(saved: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         super.onCreate(saved)
+        Work.open(this)
         if (saved == null) take(intent)
+        if (Work.state.value == State.Start && (saved != null || Work.fresh)) Work.recall(this, false)
         setContent {
             MaterialTheme(darkColorScheme(primary = Amber, onPrimary = Ink, background = Ink, surface = Ink, onSurface = Paper, onBackground = Paper)) {
                 Surface(Modifier.fillMaxSize(), color = Ink, contentColor = Paper) { App() }
@@ -69,11 +72,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); take(intent) }
-    override fun onStart() { super.onStart(); Work.seen = true }
+    override fun onStart() { super.onStart(); Work.seen = true; Work.fresh = false; getSystemService(NotificationManager::class.java).cancel(2) }
     override fun onStop() { super.onStop(); Work.seen = false }
 
-    /** A video that was shared from the gallery. */
+    /** A video that was shared from the gallery, or a tap on "Your steady video is ready". */
     private fun take(intent: Intent?) {
+        if (intent?.action == COMPARE) Work.recall(this, true)
         @Suppress("DEPRECATION") if (intent?.action == Intent.ACTION_SEND) intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { Work.choose(it) }
     }
 }
@@ -101,10 +105,9 @@ private fun App() {
     val start = { film: Uri ->                               // the answer only decides whether a message may appear
         if (Build.VERSION.SDK_INT >= 33) { waiting = film; ask.launch(Manifest.permission.POST_NOTIFICATIONS) } else Work.start(context, film, wish)
     }
-    var compare by remember(state) { mutableStateOf(false) }
     BackHandler(state is State.Ready || state is State.Done || state is State.Failed) { Work.choose(null) }
 
-    (state as? State.Done)?.let { if (compare) return Compare(it.film, it.steady, it.tall) { compare = false } }
+    (state as? State.Done)?.let { if (it.compare && it.film != null) return Compare(it.film, it.steady, it.tall) { Work.compare(false) } }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         when (val s = state) {
             State.Start -> {
@@ -132,12 +135,14 @@ private fun App() {
             is State.Working -> Working(s)
             is State.Done -> {
                 var shown by remember(s.steady) { mutableIntStateOf(1) }
-                key(s.steady) { Player(if (shown == 1) s.steady else s.film, Modifier.weight(1f)) }
-                Spacer(Modifier.height(18.dp))
-                Choice(listOf("Before", "After"), shown) { shown = it }
-                Spacer(Modifier.height(10.dp))
-                Button({ compare = true }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(Panel, Paper)) {
-                    Text("Compare side by side", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                key(s.steady) { Player(if (shown == 1 || s.film == null) s.steady else s.film, Modifier.weight(1f)) }
+                if (s.film != null) {
+                    Spacer(Modifier.height(18.dp))
+                    Choice(listOf("Before", "After"), shown) { shown = it }
+                    Spacer(Modifier.height(10.dp))
+                    Button({ Work.compare(true) }, Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(Panel, Paper)) {
+                        Text("Compare side by side", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(s.title, fontSize = 24.sp, fontWeight = FontWeight.Bold)
@@ -149,7 +154,7 @@ private fun App() {
                     context.startActivity(Intent.createChooser(send, null))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    Small("Change") { Work.choose(s.film) }
+                    if (s.film != null) Small("Change") { Work.choose(s.film) }
                     Small("Another video") { pick() }
                 }
             }

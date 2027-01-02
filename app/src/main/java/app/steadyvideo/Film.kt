@@ -42,7 +42,7 @@ class Film(private val context: Context, val uri: Uri) {
             micros = number(MediaMetadataRetriever.METADATA_KEY_DURATION) * 1000
             bitrate = number(MediaMetadataRetriever.METADATA_KEY_BITRATE).toInt()
         } finally { about.release() }
-        name = runCatching {
+        name = if (uri.scheme == "file") java.io.File(uri.path!!).nameWithoutExtension else runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
         }.getOrNull()?.substringBeforeLast('.')?.take(80)
             ?.takeIf { !it.all(Char::isDigit) }  // Android's video picker gives just a number

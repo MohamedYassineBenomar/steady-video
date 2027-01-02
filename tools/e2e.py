@@ -78,9 +78,9 @@ def moment(seen, box, path, x0=.15, x1=.85):
 def ticks(since=0):
     """What the two players said about themselves: when, where, how far apart, how fast."""
     return [tuple(map(float, x)) for x in re.findall(r"(\d+\.\d+) .*compare: at (\d+), ahead (-?\d+), speed ([\d.]+)", adb("logcat", "-d", "-v", "epoch", "-s", "Steady"))][since:]
-def compare(name, source, made, press, pictures=1, ms=40):
+def compare(name, source, made, press, pictures=1, ms=40, open=True):
     """Opens the comparison, stops it with a tap on the picture at [press], and looks whether both show the same moment, at most [pictures] apart."""
-    begun = len(ticks()); tap("^Compare side by side$"); time.sleep(6); screen(f"{name}-playing"); shell("input tap %d %d" % press); time.sleep(3)
+    begun = len(ticks()); open and tap("^Compare side by side$"); time.sleep(6); screen(f"{name}-playing"); shell("input tap %d %d" % press); time.sleep(3)
     at = boxes(); seen = screen(f"{name}-still"); a, b = at.get("Video before"), at.get("Video after")
     if not (a and b): check(f"{name}: both are there", False, str(list(at)[:20])); shell("input keyevent KEYCODE_BACK"); return None
     check(f"{name}: old on the left, new on the right", a[2] <= b[0] and abs(a[1] - b[1]) < 4 and a[2] - a[0] == b[2] - b[0], f"{a} {b} on {seen.shape[1]}x{seen.shape[0]}")
@@ -145,11 +145,28 @@ judge("wide", wide, r"(\d{8}_\d{6}|holiday)")
 put(tall); share(tall.name); tap("^Make it steady$", 60); time.sleep(3); shell("input keyevent KEYCODE_HOME")
 said = wait_done(2); check("goes on in the background", bool(said), str(said)); time.sleep(2)
 check("says that it is ready", "Your steady video is ready" in shell("dumpsys notification --noredact"))
-shell(f"am start -W -n {APP}/.MainActivity"); check("still there", bool(find(r"\d+% less shaking", 30))); time.sleep(2); shot("8-upright"); judge("tall", tall, "upright")
-if compare("compare-tall", tall, OUT / "tall.mp4", (300, 900), pictures=999): tap("^Close$"); check("closed", bool(find("^Share$", 20)))
+def kill():
+    """What phones do to an app that is out of sight."""
+    for _ in range(20):
+        shell(f"am kill {APP}"); time.sleep(1)
+        if not shell(f"pidof {APP}").strip(): return True
+    return False
+def swipe_away():
+    """Out of the list of recent apps: with it goes the right to read a film that was shared."""
+    for block in re.split(r"\n(?=\S)", shell("am stack list")):
+        if APP in block: shell("am stack remove " + re.search(r"id=(\d+)", block)[1])
+def message(name):
+    """Taps the message that the video is ready."""
+    shell("cmd statusbar expand-notifications"); time.sleep(2); shot(name); tap("^Your steady video is ready$")
+judge("tall", tall, "upright"); check("the phone stops the app", kill()); message("message")
+if compare("message-compare", tall, OUT / "tall.mp4", (300, 900), pictures=999, open=False): tap("^Close$"); check("closed", bool(find("^Share$", 20))); time.sleep(2); shot("8-upright")
+shell("input keyevent KEYCODE_HOME"); time.sleep(2); check("stopped again", kill()); shell(f"am start -W -n {APP}/.MainActivity"); check("the result is still there", bool(find("^Compare side by side$", 30)))
 
 # ---------------------------------------------------------------- another strength uses what is known already
-tap("^Change$"); tap("^Strong$"); before = len(films()); tap("^Make it steady$"); said = wait_done(3); check("another strength", bool(said) and len(films()) == before + 1, f"{said} {films()}")
+tap("^Change$"); tap("^Strong$"); before = len(films()); tap("^Make it steady$"); time.sleep(2); shell("input keyevent KEYCODE_HOME"); time.sleep(1); swipe_away(); check("swiped away", APP not in shell("am stack list"))
+said = wait_done(3); check("another strength", bool(said) and len(films()) == before + 1, f"{said} {films()}"); time.sleep(3); check("the phone stops the app again", kill()); message("message-2")
+adb("pull", f"{ALBUM}/{films()[0]}", str(OUT / "strong.mp4")); hit = compare("message-swiped", tall, OUT / "strong.mp4", (300, 900), pictures=999, open=False); check("compares with the copy", "recalled, before: file" in log(), " | ".join(re.findall(r"(?:before|recalled).*", log())))
+if hit: tap("^Close$"); tap("^Change$"); check("the copy can be changed too", bool(find("^Make it steady$", 20)))
 
 # ---------------------------------------------------------------- cancel, and a film that is too short
 share(wide.name); tap("^Make it steady$", 60); time.sleep(1.5); before = len(films()); tap("^Cancel$", 20)
